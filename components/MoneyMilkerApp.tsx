@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import type { Band, LiveQuote, MarketData, Stock } from "@/lib/types";
-import { fetchLiveQuote, pool } from "@/lib/live";
+import type { Band, LiveQuote, LiveSeries, MarketData, Stock } from "@/lib/types";
+import { fetchLiveQuotes, fetchLiveSeries } from "@/lib/live";
 import { PriceChart } from "./PriceChart";
 import { Estimator } from "./Estimator";
 
@@ -51,17 +51,68 @@ function ScorePill({ stock, big = false }: { stock: Stock; big?: boolean }) {
   );
 }
 
-function EarningsBadge({ stock }: { stock: Stock }) {
+function EarningsBadge({ stock, showMove = true }: { stock: Stock; showMove?: boolean }) {
   if (stock.daysToEarnings === null) return <span className="text-xs text-zinc-600">—</span>;
   const danger = stock.daysToEarnings <= 14;
   return (
-    <span
-      title={`${stock.earningsDate}${stock.earningsTime ? " · " + stock.earningsTime : ""}`}
-      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ring-1 ${
-        danger ? "bg-rose-500/15 text-rose-300 ring-rose-500/40" : "bg-zinc-800 text-zinc-400 ring-zinc-700"
-      }`}
-    >
-      {danger && "⚠️"} {stock.daysToEarnings === 0 ? "Earnings today" : `Earnings in ${stock.daysToEarnings}d`}
+    <span className="inline-flex flex-col items-start gap-0.5">
+      <span
+        title={`${stock.earningsDate}${stock.earningsTime ? " · " + stock.earningsTime : ""}`}
+        className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ring-1 ${
+          danger ? "bg-rose-500/15 text-rose-300 ring-rose-500/40" : "bg-zinc-800 text-zinc-400 ring-zinc-700"
+        }`}
+      >
+        {danger && "⚠️"} {stock.daysToEarnings === 0 ? "Earnings today" : `Earnings in ${stock.daysToEarnings}d`}
+      </span>
+      {showMove && stock.avgEarningsMovePct !== null && (
+        <span
+          title={`Average absolute earnings-day move over the last ${stock.earningsMoveSamples} reported quarters`}
+          className="whitespace-nowrap font-mono text-[10px] font-semibold text-orange-300/90"
+        >
+          Avg ±{stock.avgEarningsMovePct.toFixed(1)}%
+        </span>
+      )}
+    </span>
+  );
+}
+
+function WeeklyRadar() {
+  const [open, setOpen] = useState(false);
+  const endpoint = process.env.NEXT_PUBLIC_SIGNUP_ENDPOINT;
+  return (
+    <span className="relative">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="cursor-pointer rounded-full border border-amber-400/50 bg-amber-400/10 px-3 py-1 text-xs font-semibold text-amber-300 hover:bg-amber-400/20"
+      >
+        📬 Free Weekly Radar
+      </button>
+      {open && (
+        <div className="absolute right-0 top-full z-30 mt-2 w-72 rounded-xl border border-zinc-700 bg-zinc-900 p-3 text-left shadow-2xl">
+          <div className="flex items-start justify-between">
+            <div className="text-sm font-bold text-white">Weekly 7–10 score picks</div>
+            <button onClick={() => setOpen(false)} aria-label="Close" className="cursor-pointer text-zinc-500 hover:text-zinc-200">
+              ✕
+            </button>
+          </div>
+          <p className="mt-1 text-xs text-zinc-400">One short email every Monday: the 🟢 Suitable names and the earnings landmines to dodge. Free, unsubscribe anytime.</p>
+          <form method="POST" action={endpoint || undefined} target="_blank" onSubmit={(e) => !endpoint && e.preventDefault()} className="mt-2 flex gap-2">
+            <input
+              type="email"
+              name="email"
+              required
+              placeholder="you@email.com"
+              aria-label="Email"
+              className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-amber-400"
+            />
+            <button type="submit" disabled={!endpoint} className="cursor-pointer rounded-lg bg-amber-400 px-3 py-1.5 text-sm font-bold text-zinc-950 disabled:cursor-not-allowed disabled:opacity-50">
+              Join
+            </button>
+          </form>
+          {!endpoint && <p className="mt-2 text-[10px] text-zinc-500">Preview: connect an email provider by setting NEXT_PUBLIC_SIGNUP_ENDPOINT to enable signups.</p>}
+        </div>
+      )}
     </span>
   );
 }
@@ -89,26 +140,32 @@ export function MoneyMilkerApp({ data }: { data: MarketData }) {
   const [sort, setSort] = useState<Sort>("score");
   const [selected, setSelected] = useState<string | null>(null);
   const [live, setLive] = useState<Record<string, LiveQuote>>({});
+  const [liveAsOf, setLiveAsOf] = useState<number | null>(null);
   const [liveState, setLiveState] = useState<"loading" | "live" | "snapshot">("loading");
 
-  // Client-side live quote hydration (graceful fallback to snapshot)
+  // Live quotes via our same-origin /api/quotes proxy; refresh every 60s while the tab is visible.
+  // On failure we keep the last good live values, or fall back to the GitHub Actions snapshot.
   useEffect(() => {
     let cancelled = false;
-    let ok = 0;
-    const tickers = [...data.stocks.map((s) => s.ticker)];
-    pool(tickers, 6, async (sym) => {
-      const quote = await fetchLiveQuote(sym);
+    const tickers = data.stocks.map((s) => s.ticker);
+    const load = async () => {
+      const res = await fetchLiveQuotes(tickers);
       if (cancelled) return;
-      if (quote) {
-        ok++;
-        setLive((prev) => ({ ...prev, [sym]: quote }));
+      if (res) {
+        setLive(res.quotes);
+        setLiveAsOf(res.asOf);
         setLiveState("live");
+      } else {
+        setLiveState((s) => (s === "live" ? "live" : "snapshot"));
       }
-    }).then(() => {
-      if (!cancelled && ok === 0) setLiveState("snapshot");
-    });
+    };
+    load();
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") load();
+    }, 60000);
     return () => {
       cancelled = true;
+      clearInterval(id);
     };
   }, [data.stocks]);
 
@@ -182,7 +239,11 @@ export function MoneyMilkerApp({ data }: { data: MarketData }) {
                   liveState === "live" ? "animate-pulse bg-emerald-400" : liveState === "loading" ? "bg-amber-400" : "bg-zinc-500"
                 }`}
               />
-              {liveState === "live" ? "Live quotes" : liveState === "loading" ? "Fetching live quotes…" : "Snapshot prices (live feed unavailable)"}
+              {liveState === "live"
+                ? `Live quotes${liveAsOf ? ` · ${new Date(liveAsOf).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET` : ""}`
+                : liveState === "loading"
+                ? "Fetching live quotes…"
+                : "Snapshot prices (live feed unavailable)"}
             </span>
             <span>Data snapshot: {data.generatedAtEt}</span>
           </div>
@@ -254,7 +315,10 @@ export function MoneyMilkerApp({ data }: { data: MarketData }) {
             <option value="iv">Sort: Highest IV</option>
             <option value="spread">Sort: Biggest IV–HV spread</option>
           </select>
-          <span className="ml-auto font-mono text-xs text-zinc-500">{rows.length} shown</span>
+          <span className="ml-auto flex items-center gap-3">
+            <span className="font-mono text-xs text-zinc-500">{rows.length} shown</span>
+            <WeeklyRadar />
+          </span>
         </div>
 
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_480px]">
@@ -281,9 +345,10 @@ export function MoneyMilkerApp({ data }: { data: MarketData }) {
                       <tr
                         key={s.ticker}
                         onClick={() => setSelected(s.ticker)}
-                        className={`cursor-pointer transition-colors hover:bg-zinc-900 ${selected === s.ticker ? "bg-zinc-900 shadow-[inset_3px_0_0_#fbbf24]" : ""}`}
+                        aria-selected={selected === s.ticker}
+                        className={`cursor-pointer transition-colors ${selected === s.ticker ? "bg-zinc-800/90" : "hover:bg-zinc-900"}`}
                       >
-                        <td className="px-3 py-2">
+                        <td className={`border-l-[3px] px-3 py-2 ${selected === s.ticker ? "border-amber-400" : "border-transparent"}`}>
                           <div className="font-mono font-bold text-zinc-100">{s.ticker}</div>
                           <div className="flex max-w-[190px] items-center gap-1.5 truncate text-[11px] text-zinc-500">
                             <span className="truncate">{s.name}</span>
@@ -298,7 +363,14 @@ export function MoneyMilkerApp({ data }: { data: MarketData }) {
                         <td className="px-2 py-2 text-right font-mono">
                           <div className="font-semibold text-zinc-100">${v.price.toFixed(2)}</div>
                           <div className={`text-xs ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{fmtPct(v.changePct)}</div>
-                          {!v.isLive && <div className="text-[9px] uppercase text-zinc-600">snap</div>}
+                          {v.isLive ? (
+                            <div className="flex items-center justify-end gap-1 text-[9px] font-semibold uppercase text-emerald-400/80">
+                              <span className="h-1 w-1 rounded-full bg-emerald-400" />
+                              live
+                            </div>
+                          ) : (
+                            <div className="text-[9px] uppercase text-zinc-600">snap</div>
+                          )}
                         </td>
                         <td className="px-2 py-2 text-right font-mono text-amber-300">
                           {s.iv.toFixed(0)}%{s.ivSource === "proxy" && <span title="Proxy estimate (HV×1.1)" className="text-[9px] text-zinc-500"> est</span>}
@@ -335,7 +407,7 @@ export function MoneyMilkerApp({ data }: { data: MarketData }) {
 
           {/* Detail panel: sticky side panel on desktop, full-screen sheet on mobile */}
           {sel ? (
-            <DetailPanel stock={sel} quote={live[sel.ticker]} onClose={() => setSelected(null)} />
+            <DetailPanel stock={sel} quote={live[sel.ticker]} liveAsOf={liveAsOf} onClose={() => setSelected(null)} />
           ) : (
             <aside className="hidden rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500 lg:block">
               <div className="mb-2 text-4xl">👈</div>
@@ -348,16 +420,28 @@ export function MoneyMilkerApp({ data }: { data: MarketData }) {
   );
 }
 
-function DetailPanel({ stock: s, quote, onClose }: { stock: Stock; quote?: LiveQuote; onClose: () => void }) {
+function DetailPanel({ stock: s, quote, liveAsOf, onClose }: { stock: Stock; quote?: LiveQuote; liveAsOf: number | null; onClose: () => void }) {
   const price = quote?.price ?? s.price;
   const chg = quote?.changePct ?? s.changePct;
-  const intraday = quote && quote.c.length > 5 ? { t: quote.t, c: quote.c } : s.intraday;
+  const [series, setSeries] = useState<{ sym: string; data: LiveSeries } | null>(null);
+
+  // Live 1D intraday series for the selected ticker (falls back to the snapshot series)
+  useEffect(() => {
+    let cancelled = false;
+    fetchLiveSeries(s.ticker).then((d) => {
+      if (!cancelled && d) setSeries({ sym: s.ticker, data: d });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [s.ticker]);
+  const intraday = series && series.sym === s.ticker ? series.data : s.intraday;
   const style = BAND_STYLE[s.band];
   const rangePos = s.high52 > s.low52 ? ((price - s.low52) / (s.high52 - s.low52)) * 100 : 50;
   const maxV = Math.max(s.iv, s.hv) * 1.15;
 
   return (
-    <aside className="fixed inset-0 z-40 overflow-y-auto bg-zinc-950 p-4 lg:sticky lg:top-3 lg:z-10 lg:max-h-[calc(100vh-1.5rem)] lg:self-start lg:rounded-xl lg:border lg:border-zinc-800">
+    <aside className="fixed inset-0 z-40 overflow-y-auto bg-zinc-950 p-4 pb-8 lg:sticky lg:top-3 lg:z-10 lg:max-h-[calc(100vh-1.5rem)] lg:self-start lg:rounded-xl lg:border lg:border-zinc-800">
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="flex items-baseline gap-2">
@@ -382,9 +466,14 @@ function DetailPanel({ stock: s, quote, onClose }: { stock: Stock; quote?: LiveQ
           <span className="text-3xl font-extrabold text-white">${price.toFixed(2)}</span>{" "}
           <span className={`text-sm font-bold ${chg >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{fmtPct(chg)}</span>
           <div className="text-[10px] text-zinc-500">
-            {quote
-              ? `Live · ${new Date(quote.asOf).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET`
-              : "Snapshot price (live feed unavailable for this ticker)"}
+            {quote ? (
+              <span className="inline-flex items-center gap-1 text-emerald-400/90">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                LIVE{liveAsOf ? ` · ${new Date(liveAsOf).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET` : ""}
+              </span>
+            ) : (
+              "Snapshot price (live feed unavailable)"
+            )}
           </div>
         </div>
         <ScorePill stock={s} big />
@@ -461,7 +550,7 @@ function DetailPanel({ stock: s, quote, onClose }: { stock: Stock; quote?: LiveQ
         </div>
       </div>
 
-      <div className="mt-3 pb-6 lg:pb-0">
+      <div className="mt-3 pb-8">
         <Estimator key={s.ticker} stock={s} price={price} />
       </div>
     </aside>

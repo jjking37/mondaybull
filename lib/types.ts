@@ -32,6 +32,8 @@ export interface Stock {
   earningsDate: string | null;
   earningsTime: string | null;
   daysToEarnings: number | null;
+  avgEarningsMovePct: number | null; // mean |earnings-day gap| over recent quarters
+  earningsMoveSamples: number;
   score: number;
   band: Band;
   breakdown: BreakdownItem[];
@@ -52,7 +54,9 @@ export interface LiveQuote {
   price: number;
   prev: number;
   changePct: number;
+}
+
+export interface LiveSeries {
   t: number[];
   c: number[];
-  asOf: number; // ms epoch of fetch
 }

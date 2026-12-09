@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "update-data": "node scripts/update-market.mjs"
+    "update-data": "node scripts/update-market.mjs",
+    "dev:api": "node scripts/dev-api.mjs"
   },
   "dependencies": {
     "next": "16.5.1",
@@ -23,5 +24,6 @@
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",
     "typescript": "^5"
-  }
+  },
+  "type": "module"
 }

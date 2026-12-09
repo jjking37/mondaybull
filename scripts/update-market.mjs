@@ -224,6 +224,38 @@ async function atmIv(sym, price, session) {
   }
 }
 
+/**
+ * Historical average earnings move: for each of the last (up to) 4 reported quarters (Nasdaq
+ * earnings-surprise table), take the larger of the report-day move and the next-day move
+ * (close-to-close) — whichever session carried the BMO/AMC reaction — then average the absolute values.
+ */
+async function earningsMove(sym, daily, todayStr) {
+  const res = await http(`https://api.nasdaq.com/api/company/${encodeURIComponent(sym.replace("-", "."))}/earnings-surprise`, {
+    headers: { Origin: "https://www.nasdaq.com", Referer: "https://www.nasdaq.com/" },
+  });
+  if (!res?.ok) return { avg: null, n: 0 };
+  try {
+    const rows = (await res.json())?.data?.earningsSurpriseTable?.rows || [];
+    const days = daily.t.map((t) => etDate(new Date(t * 1000)));
+    const moves = [];
+    for (const r of rows) {
+      const m = String(r.dateReported || "").match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      if (!m) continue;
+      const d = `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+      if (d >= todayStr) continue;
+      const i = days.findIndex((x) => x >= d);
+      if (i < 1 || i + 1 >= daily.c.length) continue;
+      const m0 = Math.abs(daily.c[i] / daily.c[i - 1] - 1);
+      const m1 = Math.abs(daily.c[i + 1] / daily.c[i] - 1);
+      moves.push(Math.max(m0, m1) * 100);
+    }
+    if (!moves.length) return { avg: null, n: 0 };
+    return { avg: moves.reduce((a, b) => a + b, 0) / moves.length, n: moves.length };
+  } catch {
+    return { avg: null, n: 0 };
+  }
+}
+
 // ---------- main ----------
 async function main() {
   const todayStr = etDate();
@@ -293,6 +325,7 @@ async function main() {
       const prev = intra?.meta?.chartPreviousClose ?? closes.at(-2) ?? price;
       const hv = hv30(closes);
       const opt = await atmIv(u.ticker, price, session);
+      const em = await earningsMove(u.ticker, daily, todayStr);
       const ivSource = opt ? "options" : "proxy";
       const iv = opt ? opt.iv : hv * 1.1;
       const daysToEarnings = (() => {
@@ -313,11 +346,12 @@ async function main() {
         rsi: round(tech.rsi, 1), sma50: round(tech.sma50), sma200: round(tech.sma200),
         earningsDate: u.earningsDate && daysToEarnings !== null ? u.earningsDate : null,
         earningsTime: u.earningsTime, daysToEarnings,
+        avgEarningsMovePct: round(em.avg, 1), earningsMoveSamples: em.n,
         score: score.score, band: score.band, breakdown: score.breakdown,
         daily: { t: daily.t.slice(-63), c: daily.c.slice(-63).map((x) => round(x)) },
         intraday: intra ? { t: intra.t, c: intra.c.map((x) => round(x)) } : null,
       });
-      console.log(`  ${u.ticker.padEnd(6)} $${round(price)}  HV ${round(hv, 1)}  IV ${round(iv, 1)} (${ivSource})  earn ${daysToEarnings ?? "-"}  score ${score.score} ${score.band}`);
+      console.log(`  ${u.ticker.padEnd(6)} $${round(price)}  HV ${round(hv, 1)}  IV ${round(iv, 1)} (${ivSource})  earn ${daysToEarnings ?? "-"}  avgMove ${round(em.avg, 1) ?? "-"}%  score ${score.score} ${score.band}`);
     } catch (e) {
       console.warn(`  ${u.ticker}: skipped — ${e.message}`);
     }

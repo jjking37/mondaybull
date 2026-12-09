@@ -54,19 +54,25 @@ export function Estimator({ stock, price }: { stock: Stock; price: number }) {
 
       <div className="grid gap-3 sm:grid-cols-3">
         <label className="text-xs text-zinc-400">
-          Strike{" "}
-          <span className="font-mono text-zinc-200">
-            ${out.strike.toFixed(2)} ({offset > 0 ? "+" : ""}
-            {offset}%)
+          <span className="block whitespace-nowrap">
+            Strike{" "}
+            <span className="font-mono text-zinc-200">
+              ${out.strike.toFixed(0)} ({offset > 0 ? "+" : ""}
+              {offset}%)
+            </span>
           </span>
           <input type="range" min={-20} max={20} step={1} value={offset} onChange={(e) => setOffset(+e.target.value)} className="mt-1 w-full accent-amber-400" />
         </label>
         <label className="text-xs text-zinc-400">
-          DTE <span className="font-mono text-zinc-200">{dte}d</span>
+          <span className="block whitespace-nowrap">
+            DTE <span className="font-mono text-zinc-200">{dte}d</span>
+          </span>
           <input type="range" min={7} max={60} step={1} value={dte} onChange={(e) => setDte(+e.target.value)} className="mt-1 w-full accent-amber-400" />
         </label>
         <label className="text-xs text-zinc-400">
-          IV <span className="font-mono text-zinc-200">{iv}%</span>
+          <span className="block whitespace-nowrap">
+            IV <span className="font-mono text-zinc-200">{iv}%</span>
+          </span>
           <input type="range" min={10} max={150} step={1} value={iv} onChange={(e) => setIv(+e.target.value)} className="mt-1 w-full accent-amber-400" />
         </label>
       </div>
@@ -83,6 +89,15 @@ export function Estimator({ stock, price }: { stock: Stock; price: number }) {
         ~{(out.probOtm * 100).toFixed(0)}% model probability of expiring worthless. Black-Scholes estimate using the IV above (r = 4.5%, no dividends) — real
         bid/ask will differ. Educational only.
       </p>
+      <a
+        href={process.env.NEXT_PUBLIC_AFFILIATE_URL || "https://www.google.com/search?q=compare+options+trading+commissions"}
+        target="_blank"
+        rel="sponsored nofollow noopener noreferrer"
+        className="mt-3 flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/70 px-3 py-2 text-xs font-semibold text-amber-300 hover:border-amber-400/50 hover:bg-zinc-900"
+      >
+        <span>Compare options commissions for this setup →</span>
+        <span className="text-[10px] font-normal uppercase tracking-wide text-zinc-600">Ad</span>
+      </a>
     </div>
   );
 }
