@@ -1,0 +1,58 @@
+export type Band = "green" | "yellow" | "red";
+
+export interface BreakdownItem {
+  key: string;
+  label: string;
+  points: number;
+  max: number;
+  note: string;
+}
+
+export interface Stock {
+  ticker: string;
+  name: string;
+  sector: string;
+  sectorSlug: string;
+  sectorRank: number | null;
+  marketCap: number | null;
+  price: number;
+  prevClose: number;
+  changePct: number;
+  high52: number;
+  low52: number;
+  hv: number;
+  iv: number;
+  ivSource: "options" | "proxy";
+  ivDte: number | null;
+  ivHvRatio: number;
+  ivHvSpread: number;
+  rsi: number | null;
+  sma50: number | null;
+  sma200: number | null;
+  earningsDate: string | null;
+  earningsTime: string | null;
+  daysToEarnings: number | null;
+  score: number;
+  band: Band;
+  breakdown: BreakdownItem[];
+  daily: { t: number[]; c: number[] };
+  intraday: { t: number[]; c: number[] } | null;
+}
+
+export interface MarketData {
+  generatedAt: string;
+  generatedAtEt: string;
+  etDate: string;
+  benchmarks: Record<string, { price: number; changePct: number }>;
+  sectors: { slug: string; name: string }[];
+  stocks: Stock[];
+}
+
+export interface LiveQuote {
+  price: number;
+  prev: number;
+  changePct: number;
+  t: number[];
+  c: number[];
+  asOf: number; // ms epoch of fetch
+}

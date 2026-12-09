@@ -1,0 +1,88 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { blackScholes } from "@/lib/bs";
+import type { Stock } from "@/lib/types";
+
+function Stat({ label, value, accent }: { label: string; value: string; accent?: string }) {
+  return (
+    <div className="rounded-lg bg-zinc-900 px-3 py-2">
+      <div className="text-[10px] uppercase tracking-wide text-zinc-500">{label}</div>
+      <div className={`font-mono text-sm font-bold ${accent ?? "text-zinc-100"}`}>{value}</div>
+    </div>
+  );
+}
+
+export function Estimator({ stock, price }: { stock: Stock; price: number }) {
+  const [mode, setMode] = useState<"CSP" | "CC">("CSP");
+  const [offset, setOffset] = useState(-5); // % from spot
+  const [dte, setDte] = useState(30);
+  const [iv, setIv] = useState(Math.round(stock.iv));
+
+  const switchMode = (m: "CSP" | "CC") => {
+    setMode(m);
+    setOffset(m === "CSP" ? -5 : 5);
+  };
+
+  const out = useMemo(() => {
+    const strike = price * (1 + offset / 100);
+    const bs = blackScholes(mode === "CSP" ? "put" : "call", price, strike, dte, iv);
+    const perContract = bs.price * 100;
+    const capital = mode === "CSP" ? strike * 100 : price * 100;
+    const roc = capital > 0 ? (perContract / capital) * 100 : 0;
+    const annual = roc * (365 / dte);
+    const breakeven = mode === "CSP" ? strike - bs.price : price - bs.price;
+    return { strike, prem: bs.price, perContract, capital, roc, annual, breakeven, probOtm: bs.probOtm };
+  }, [mode, offset, dte, iv, price]);
+
+  return (
+    <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h3 className="text-sm font-bold text-zinc-100">🥛 Quick Premium Estimator</h3>
+        <div className="inline-flex rounded-md border border-zinc-800 bg-zinc-900 p-0.5 text-xs font-semibold">
+          {(["CSP", "CC"] as const).map((m) => (
+            <button
+              key={m}
+              onClick={() => switchMode(m)}
+              className={`cursor-pointer rounded px-2.5 py-1 ${mode === m ? "bg-amber-400 text-zinc-950" : "text-zinc-400 hover:text-zinc-200"}`}
+            >
+              {m === "CSP" ? "Cash-Secured Put" : "Covered Call"}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-3">
+        <label className="text-xs text-zinc-400">
+          Strike{" "}
+          <span className="font-mono text-zinc-200">
+            ${out.strike.toFixed(2)} ({offset > 0 ? "+" : ""}
+            {offset}%)
+          </span>
+          <input type="range" min={-20} max={20} step={1} value={offset} onChange={(e) => setOffset(+e.target.value)} className="mt-1 w-full accent-amber-400" />
+        </label>
+        <label className="text-xs text-zinc-400">
+          DTE <span className="font-mono text-zinc-200">{dte}d</span>
+          <input type="range" min={7} max={60} step={1} value={dte} onChange={(e) => setDte(+e.target.value)} className="mt-1 w-full accent-amber-400" />
+        </label>
+        <label className="text-xs text-zinc-400">
+          IV <span className="font-mono text-zinc-200">{iv}%</span>
+          <input type="range" min={10} max={150} step={1} value={iv} onChange={(e) => setIv(+e.target.value)} className="mt-1 w-full accent-amber-400" />
+        </label>
+      </div>
+
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <Stat label="Premium / share" value={`$${out.prem.toFixed(2)}`} accent="text-emerald-400" />
+        <Stat label="Per contract" value={`$${out.perContract.toFixed(0)}`} accent="text-emerald-400" />
+        <Stat label={mode === "CSP" ? "Collateral" : "Stock value"} value={`$${out.capital.toLocaleString("en-US", { maximumFractionDigits: 0 })}`} />
+        <Stat label="Return (period)" value={`${out.roc.toFixed(2)}%`} />
+        <Stat label="Annualized ROC" value={`${out.annual.toFixed(1)}%`} accent="text-amber-300" />
+        <Stat label="Breakeven" value={`$${out.breakeven.toFixed(2)}`} />
+      </div>
+      <p className="mt-2 text-[11px] leading-relaxed text-zinc-500">
+        ~{(out.probOtm * 100).toFixed(0)}% model probability of expiring worthless. Black-Scholes estimate using the IV above (r = 4.5%, no dividends) — real
+        bid/ask will differ. Educational only.
+      </p>
+    </div>
+  );
+}
