@@ -24,6 +24,14 @@ const UA =
 const EARNINGS_WINDOW_DAYS = 14;
 const MAX_EARNINGS_TICKERS = 25;
 const TOP_N_PER_SECTOR = 3;
+const LARGE_CAP_MIN = 50e9;
+const EXTRA_LARGE_CAPS = [
+  "CRM", "NOW", "INTU", "QCOM", "TXN", "AMAT", "LRCX", "MU", "ISRG", "TMO",
+  "DHR", "PFE", "GILD", "GS", "MS", "C", "WFC", "BLK", "SCHW", "AXP",
+  "LOW", "TJX", "SBUX", "NKE", "CMCSA", "T", "VZ", "BA", "LMT", "DE",
+  "UPS", "PM", "MO", "CL", "SLB", "OXY", "AEP", "SRE", "PSA", "NEM",
+  "PANW", "PLTR", "ANET", "ADBE", "ACN", "IBM", "INTC", "CSCO"
+];
 
 export const SECTORS = [
   { slug: "technology", name: "Technology", gics: "Information Technology", pool: ["NVDA", "MSFT", "AAPL", "AVGO", "ORCL", "AMD"] },
@@ -275,11 +283,14 @@ async function main() {
     }
   }
   const universe = new Map(); // ticker -> entry
+  const sectorLeaders = [];
   for (const sec of SECTORS) {
     const ranked = [...sec.pool].sort(
       (a, b) => (poolInfo.get(b)?.marketCap ?? 0) - (poolInfo.get(a)?.marketCap ?? 0) || sec.pool.indexOf(a) - sec.pool.indexOf(b)
     );
-    ranked.slice(0, TOP_N_PER_SECTOR).forEach((sym, i) => {
+    const top3 = ranked.slice(0, TOP_N_PER_SECTOR);
+    sectorLeaders.push({ slug: sec.slug, name: sec.name, tickers: top3 });
+    top3.forEach((sym, i) => {
       universe.set(sym, {
         ticker: sym, name: poolInfo.get(sym)?.name || sp500?.get(sym)?.name || sym,
         sector: sec.name, sectorSlug: sec.slug, sectorRank: i + 1,
@@ -289,11 +300,38 @@ async function main() {
     });
   }
   console.log(`Sector leaders: ${universe.size}`);
+  const gicsToSector = new Map(SECTORS.map((s) => [s.gics, s]));
+
+  // 2b) Scan extra S&P 500 large-caps (>= $50B) in one batch quote call to catch big movers outside the sector pools
+  if (session) {
+    const scanSyms = EXTRA_LARGE_CAPS.filter((s) => !universe.has(s));
+    const qUrl = `https://query2.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent(scanSyms.join(","))}&crumb=${encodeURIComponent(session.crumb)}`;
+    const qRes = await http(qUrl, { headers: { Cookie: session.cookie } });
+    if (qRes?.ok) {
+      try {
+        const rows = (await qRes.json())?.quoteResponse?.result || [];
+        const extraMovers = rows
+          .filter((r) => (r.marketCap ?? 0) >= LARGE_CAP_MIN && typeof r.regularMarketChangePercent === "number")
+          .sort((a, b) => Math.abs(b.regularMarketChangePercent) - Math.abs(a.regularMarketChangePercent))
+          .slice(0, 6);
+        for (const r of extraMovers) {
+          const sym = norm(r.symbol);
+          if (universe.has(sym)) continue;
+          const g = sp500?.get(sym);
+          const sec = gicsToSector.get(g?.gics) || SECTORS.find((s) => s.pool.includes(sym));
+          universe.set(sym, {
+            ticker: sym, name: g?.name || r.longName || r.shortName || sym,
+            sector: sec?.name ?? "Other", sectorSlug: sec?.slug ?? "other", sectorRank: null,
+            marketCap: r.marketCap ?? null, earningsDate: null, earningsTime: null,
+          });
+        }
+      } catch {}
+    }
+  }
 
   // 2) Upcoming earnings (≤14d) for S&P 500 constituents
   const cal = await fetchEarningsCalendar(todayStr);
   console.log(`Earnings calendar rows (14d): ${cal.size}`);
-  const gicsToSector = new Map(SECTORS.map((s) => [s.gics, s]));
   const earningsCandidates = [...cal.entries()]
     .filter(([sym, v]) => (sp500 ? sp500.has(sym) : v.marketCap >= 15e9))
     .sort((a, b) => b[1].marketCap - a[1].marketCap)
@@ -321,6 +359,12 @@ async function main() {
     try {
       const [daily, intra] = await Promise.all([chart(u.ticker, "1y", "1d"), chart(u.ticker, "1d", "5m").catch(() => null)]);
       const closes = daily.c;
+      const lastBarDate = daily.t.length ? etDate(new Date(daily.t.at(-1) * 1000)) : null;
+      const hasTodayBar = lastBarDate === todayStr && closes.length >= 3;
+      const prevDayClose = hasTodayBar ? closes.at(-2) : closes.at(-1);
+      const prevDayBase = hasTodayBar ? closes.at(-3) : closes.at(-2);
+      const prevDayChangePct = prevDayBase ? ((prevDayClose - prevDayBase) / prevDayBase) * 100 : 0;
+
       const price = intra?.meta?.regularMarketPrice ?? daily.meta.regularMarketPrice ?? closes.at(-1);
       const prev = intra?.meta?.chartPreviousClose ?? closes.at(-2) ?? price;
       const hv = hv30(closes);
@@ -340,6 +384,7 @@ async function main() {
         ticker: u.ticker, name: u.name, sector: u.sector, sectorSlug: u.sectorSlug, sectorRank: u.sectorRank,
         marketCap: u.marketCap,
         price: round(price), prevClose: round(prev), changePct: round(((price - prev) / prev) * 100),
+        prevDayClose: round(prevDayClose), prevDayChangePct: round(prevDayChangePct),
         high52: round(daily.meta.fiftyTwoWeekHigh ?? Math.max(...closes)), low52: round(daily.meta.fiftyTwoWeekLow ?? Math.min(...closes)),
         hv: round(hv, 1), iv: round(iv, 1), ivSource, ivDte: opt?.dte ?? null,
         ivHvRatio: round(iv / hv, 2), ivHvSpread: round(iv - hv, 1),
@@ -373,6 +418,18 @@ async function main() {
   }
 
   stocks.sort((a, b) => b.score - a.score || a.ticker.localeCompare(b.ticker));
+
+  const earnings7d = stocks
+    .filter((s) => s.daysToEarnings !== null && s.daysToEarnings >= 0 && s.daysToEarnings <= 7)
+    .sort((a, b) => a.daysToEarnings - b.daysToEarnings || (b.marketCap ?? 0) - (a.marketCap ?? 0))
+    .map((s) => s.ticker);
+
+  const largeCapMovers = stocks
+    .filter((s) => (s.marketCap ?? 0) >= LARGE_CAP_MIN || s.sectorRank !== null)
+    .sort((a, b) => Math.abs(b.prevDayChangePct) - Math.abs(a.prevDayChangePct))
+    .slice(0, 10)
+    .map((s) => s.ticker);
+
   const now = new Date();
   const payload = {
     generatedAt: now.toISOString(),
@@ -382,6 +439,9 @@ async function main() {
     etDate: todayStr,
     benchmarks: bench,
     sectors: SECTORS.map(({ slug, name }) => ({ slug, name })),
+    sectorLeaders,
+    earnings7d,
+    largeCapMovers,
     stocks,
   };
 

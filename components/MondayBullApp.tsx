@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Band, LiveQuote, LiveSeries, MarketData, Stock } from "@/lib/types";
 import { fetchLiveQuotes, fetchLiveSeries } from "@/lib/live";
 import { PriceChart } from "./PriceChart";
 import { Estimator } from "./Estimator";
 
-type Tab = "all" | "green" | "yellow" | "red" | "earn";
-type Sort = "score" | "earnings" | "iv" | "spread";
+type ScoreFilter = "all" | "green" | "yellow" | "red";
 
 const BAND_STYLE: Record<Band, { pill: string; dot: string; label: string; text: string }> = {
   green: { pill: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/40", dot: "bg-emerald-400", label: "Suitable to Trade", text: "text-emerald-400" },
@@ -15,21 +14,20 @@ const BAND_STYLE: Record<Band, { pill: string; dot: string; label: string; text:
   red: { pill: "bg-rose-500/15 text-rose-300 ring-rose-500/40", dot: "bg-rose-500", label: "Not Recommended", text: "text-rose-400" },
 };
 
-function ScorePill({ stock, big = false }: { stock: Stock; big?: boolean }) {
+function ScorePill({ stock, big = false, compact = false }: { stock: Stock; big?: boolean; compact?: boolean }) {
   const s = BAND_STYLE[stock.band];
   return (
     <span className="group relative inline-block">
       <span
         tabIndex={0}
-        className={`inline-flex cursor-help items-center gap-1.5 rounded-full font-mono font-bold ring-1 ${s.pill} ${
-          big ? "px-4 py-1.5 text-2xl" : "px-2.5 py-0.5 text-sm"
+        className={`inline-flex cursor-help items-center gap-1 rounded-full font-mono font-bold ring-1 ${s.pill} ${
+          big ? "px-4 py-1.5 text-2xl" : compact ? "px-2 py-0.5 text-xs" : "px-2.5 py-0.5 text-sm"
         }`}
       >
-        <span className={`h-2 w-2 rounded-full ${s.dot}`} />
+        <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
         {stock.score}
-        <span className="text-[10px] font-medium opacity-60">/10</span>
+        {!compact && <span className="text-[10px] font-medium opacity-60">/10</span>}
       </span>
-      {/* breakdown tooltip */}
       <span className="pointer-events-none invisible absolute right-0 top-full z-30 mt-2 w-72 rounded-lg border border-zinc-700 bg-zinc-900 p-3 text-left text-xs opacity-0 shadow-2xl transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
         <span className={`mb-1.5 block font-bold ${s.text}`}>
           {s.label} · {stock.score}/10
@@ -51,11 +49,11 @@ function ScorePill({ stock, big = false }: { stock: Stock; big?: boolean }) {
   );
 }
 
-function EarningsBadge({ stock, showMove = true }: { stock: Stock; showMove?: boolean }) {
+function EarningsBadge({ stock, inline = false }: { stock: Stock; inline?: boolean }) {
   if (stock.daysToEarnings === null) return <span className="text-xs text-zinc-600">—</span>;
   const danger = stock.daysToEarnings <= 14;
   return (
-    <span className="inline-flex flex-col items-start gap-0.5">
+    <span className={`inline-flex ${inline ? "items-center gap-2" : "flex-col items-start gap-0.5"}`}>
       <span
         title={`${stock.earningsDate}${stock.earningsTime ? " · " + stock.earningsTime : ""}`}
         className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ring-1 ${
@@ -64,7 +62,7 @@ function EarningsBadge({ stock, showMove = true }: { stock: Stock; showMove?: bo
       >
         {danger && "⚠️"} {stock.daysToEarnings === 0 ? "Earnings today" : `Earnings in ${stock.daysToEarnings}d`}
       </span>
-      {showMove && stock.avgEarningsMovePct !== null && (
+      {stock.avgEarningsMovePct !== null && (
         <span
           title={`Average absolute earnings-day move over the last ${stock.earningsMoveSamples} reported quarters`}
           className="whitespace-nowrap font-mono text-[10px] font-semibold text-orange-300/90"
@@ -73,6 +71,17 @@ function EarningsBadge({ stock, showMove = true }: { stock: Stock; showMove?: bo
         </span>
       )}
     </span>
+  );
+}
+
+function LiveTag({ isLive }: { isLive: boolean }) {
+  return isLive ? (
+    <span className="inline-flex items-center gap-1 text-[9px] font-semibold uppercase text-emerald-400/85">
+      <span className="h-1 w-1 rounded-full bg-emerald-400" />
+      live
+    </span>
+  ) : (
+    <span className="text-[9px] uppercase text-zinc-600">snap</span>
   );
 }
 
@@ -117,34 +126,16 @@ function WeeklyRadar() {
   );
 }
 
-function VolBar({ iv, hv, max }: { iv: number; hv: number; max: number }) {
-  const w = (v: number) => `${Math.min(100, (v / max) * 100)}%`;
-  return (
-    <div className="w-24 space-y-0.5" aria-label={`IV ${iv}% vs HV ${hv}%`}>
-      <div className="h-1.5 rounded-full bg-zinc-800">
-        <div className="h-full rounded-full bg-amber-400" style={{ width: w(iv) }} />
-      </div>
-      <div className="h-1.5 rounded-full bg-zinc-800">
-        <div className="h-full rounded-full bg-sky-400" style={{ width: w(hv) }} />
-      </div>
-    </div>
-  );
-}
-
 const fmtPct = (n: number, d = 2) => `${n >= 0 ? "+" : ""}${n.toFixed(d)}%`;
 
 export function MondayBullApp({ data }: { data: MarketData }) {
-  const [tab, setTab] = useState<Tab>("all");
-  const [sector, setSector] = useState("all");
+  const [filter, setFilter] = useState<ScoreFilter>("all");
   const [q, setQ] = useState("");
-  const [sort, setSort] = useState<Sort>("score");
   const [selected, setSelected] = useState<string | null>(null);
   const [live, setLive] = useState<Record<string, LiveQuote>>({});
   const [liveAsOf, setLiveAsOf] = useState<number | null>(null);
   const [liveState, setLiveState] = useState<"loading" | "live" | "snapshot">("loading");
 
-  // Live quotes via our same-origin /api/quotes proxy; refresh every 60s while the tab is visible.
-  // On failure we keep the last good live values, or fall back to the GitHub Actions snapshot.
   useEffect(() => {
     let cancelled = false;
     const tickers = data.stocks.map((s) => s.ticker);
@@ -169,6 +160,12 @@ export function MondayBullApp({ data }: { data: MarketData }) {
     };
   }, [data.stocks]);
 
+  const byTicker = useMemo(() => {
+    const m = new Map<string, Stock>();
+    for (const s of data.stocks) m.set(s.ticker, s);
+    return m;
+  }, [data.stocks]);
+
   const view = (s: Stock) => {
     const l = live[s.ticker];
     return l
@@ -176,54 +173,65 @@ export function MondayBullApp({ data }: { data: MarketData }) {
       : { price: s.price, changePct: s.changePct, isLive: false };
   };
 
+  const needle = q.trim().toLowerCase();
+  const matches = useCallback(
+    (s: Stock) => {
+      if (filter !== "all" && s.band !== filter) return false;
+      if (needle && !(s.ticker.toLowerCase().includes(needle) || s.name.toLowerCase().includes(needle) || s.sector.toLowerCase().includes(needle))) {
+        return false;
+      }
+      return true;
+    },
+    [filter, needle]
+  );
+
   const counts = useMemo(
     () => ({
       all: data.stocks.length,
       green: data.stocks.filter((s) => s.band === "green").length,
       yellow: data.stocks.filter((s) => s.band === "yellow").length,
       red: data.stocks.filter((s) => s.band === "red").length,
-      earn: data.stocks.filter((s) => s.daysToEarnings !== null && s.daysToEarnings <= 14).length,
     }),
     [data.stocks]
   );
 
-  const rows = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    const list = data.stocks.filter((s) => {
-      if (tab === "green" && s.band !== "green") return false;
-      if (tab === "yellow" && s.band !== "yellow") return false;
-      if (tab === "red" && s.band !== "red") return false;
-      if (tab === "earn" && !(s.daysToEarnings !== null && s.daysToEarnings <= 14)) return false;
-      if (sector !== "all" && s.sectorSlug !== sector) return false;
-      if (needle && !(s.ticker.toLowerCase().includes(needle) || s.name.toLowerCase().includes(needle))) return false;
-      return true;
-    });
-    const e = (s: Stock) => (s.daysToEarnings === null ? 9999 : s.daysToEarnings);
-    list.sort((a, b) => {
-      if (sort === "earnings") return e(a) - e(b) || b.score - a.score;
-      if (sort === "iv") return b.iv - a.iv;
-      if (sort === "spread") return b.ivHvSpread - a.ivHvSpread;
-      return b.score - a.score || a.ticker.localeCompare(b.ticker);
-    });
-    return list;
-  }, [data.stocks, tab, sector, q, sort]);
+  const topRatedGreen = useMemo(
+    () => data.stocks.filter((s) => s.band === "green").slice(0, 3),
+    [data.stocks]
+  );
 
-  const maxVol = useMemo(() => Math.max(...data.stocks.map((s) => Math.max(s.iv, s.hv))), [data.stocks]);
-  const sel = data.stocks.find((s) => s.ticker === selected) ?? null;
+  const earnings7dStocks = useMemo(
+    () =>
+      (data.earnings7d || [])
+        .map((t) => byTicker.get(t))
+        .filter((s): s is Stock => Boolean(s))
+        .filter(matches),
+    [data.earnings7d, byTicker, matches]
+  );
 
-  const tabs: { key: Tab; label: string }[] = [
+  const moverStocks = useMemo(
+    () =>
+      (data.largeCapMovers || [])
+        .map((t) => byTicker.get(t))
+        .filter((s): s is Stock => Boolean(s))
+        .filter(matches),
+    [data.largeCapMovers, byTicker, matches]
+  );
+
+  const sel = selected ? byTicker.get(selected) ?? null : null;
+
+  const filterPills: { key: ScoreFilter; label: string }[] = [
     { key: "all", label: `All (${counts.all})` },
     { key: "green", label: `🟢 Suitable 7–10 (${counts.green})` },
     { key: "yellow", label: `🟡 Uncertain 3–6 (${counts.yellow})` },
     { key: "red", label: `🔴 Avoid 0–2 (${counts.red})` },
-    { key: "earn", label: `⚠️ Earnings ≤ 14d (${counts.earn})` },
   ];
 
   return (
     <div>
       {/* Market strip */}
       <div className="border-b border-zinc-800 bg-zinc-950">
-        <div className="mx-auto flex max-w-[1500px] flex-wrap items-center justify-between gap-2 px-4 py-1.5 font-mono text-xs">
+        <div className="mx-auto flex max-w-[1520px] flex-wrap items-center justify-between gap-2 px-4 py-1.5 font-mono text-xs">
           <div className="flex gap-4">
             {Object.entries(data.benchmarks).map(([k, b]) => (
               <span key={k} className="text-zinc-400">
@@ -252,166 +260,351 @@ export function MondayBullApp({ data }: { data: MarketData }) {
 
       {/* Header */}
       <header className="border-b border-zinc-800 bg-gradient-to-b from-zinc-900 to-zinc-950">
-        <div className="mx-auto max-w-[1500px] px-4 py-6">
-          <div className="flex items-center gap-3">
-            <span className="text-3xl" aria-hidden>
-              🐂
-            </span>
-            <div>
-              <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-                Monday<span className="text-amber-400">Bull</span>
-              </h1>
-              <p className="text-sm font-semibold text-zinc-300 sm:text-base">S&amp;P 500 Sector Leaders &amp; 14-Day Earnings Radar for Options Sellers</p>
-              <p className="text-xs italic text-amber-300/80">Disciplined Theta, Zero Landmines.</p>
+        <div className="mx-auto max-w-[1520px] px-4 py-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="text-3xl" aria-hidden>
+                🐂
+              </span>
+              <div>
+                <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+                  Monday<span className="text-amber-400">Bull</span>
+                </h1>
+                <p className="text-sm font-semibold text-zinc-300 sm:text-base">
+                  S&amp;P 500 Sector Leaders &amp; 14-Day Earnings Radar for Options Sellers
+                </p>
+                <p className="text-xs italic text-amber-300/80">Disciplined Theta, Zero Landmines.</p>
+              </div>
             </div>
+            <WeeklyRadar />
           </div>
         </div>
       </header>
 
-      <div className="mx-auto max-w-[1500px] px-4 py-4">
-        {/* Controls */}
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          {tabs.map((t) => (
+      <div className="mx-auto max-w-[1520px] px-4 py-4">
+        {/* Global search & score filter bar */}
+        <div className="mb-5 flex flex-wrap items-center gap-2">
+          {filterPills.map((t) => (
             <button
               key={t.key}
-              onClick={() => setTab(t.key)}
+              onClick={() => setFilter(t.key)}
               className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                tab === t.key ? "bg-amber-400 text-zinc-950" : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+                filter === t.key ? "bg-amber-400 text-zinc-950" : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
               }`}
             >
               {t.label}
             </button>
           ))}
-        </div>
-        <div className="mb-4 flex flex-wrap items-center gap-2">
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search ticker or company…"
+            placeholder="Search ticker, company, sector…"
             aria-label="Search"
-            className="w-56 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-amber-400"
+            className="ml-auto w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-amber-400 sm:w-64"
           />
-          <select
-            value={sector}
-            onChange={(e) => setSector(e.target.value)}
-            aria-label="Sector"
-            className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-sm text-zinc-200"
-          >
-            <option value="all">All sectors</option>
-            {data.sectors.map((s) => (
-              <option key={s.slug} value={s.slug}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value as Sort)}
-            aria-label="Sort"
-            className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-sm text-zinc-200"
-          >
-            <option value="score">Sort: Score (High → Low)</option>
-            <option value="earnings">Sort: Earnings soonest</option>
-            <option value="iv">Sort: Highest IV</option>
-            <option value="spread">Sort: Biggest IV–HV spread</option>
-          </select>
-          <span className="ml-auto flex items-center gap-3">
-            <span className="font-mono text-xs text-zinc-500">{rows.length} shown</span>
-            <WeeklyRadar />
-          </span>
         </div>
 
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_480px]">
-          {/* Table */}
-          <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
-            <div className="max-h-[78vh] overflow-auto">
-              <table className="w-full min-w-[640px] border-collapse text-left text-sm">
-                <thead className="sticky top-0 z-10 bg-zinc-900 text-[11px] uppercase tracking-wide text-zinc-500">
-                  <tr>
-                    <th className="px-3 py-2">Ticker</th>
-                    <th className="px-2 py-2 text-right">Price</th>
-                    <th className="px-2 py-2 text-right">IV</th>
-                    <th className="px-2 py-2 text-right">HV30</th>
-                    <th className="hidden px-2 py-2 md:table-cell">IV vs HV</th>
-                    <th className="hidden px-2 py-2 text-right md:table-cell">Spread</th>
-                    <th className="px-2 py-2">Earnings</th>
-                    <th className="px-3 py-2 text-right">Score</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-900">
-                  {rows.map((s) => {
-                    const v = view(s);
-                    return (
-                      <tr
-                        key={s.ticker}
-                        onClick={() => setSelected(s.ticker)}
-                        aria-selected={selected === s.ticker}
-                        className={`cursor-pointer transition-colors ${selected === s.ticker ? "bg-zinc-800/90" : "hover:bg-zinc-900"}`}
-                      >
-                        <td className={`border-l-[3px] px-3 py-2 ${selected === s.ticker ? "border-amber-400" : "border-transparent"}`}>
-                          <div className="font-mono font-bold text-zinc-100">{s.ticker}</div>
-                          <div className="flex max-w-[190px] items-center gap-1.5 truncate text-[11px] text-zinc-500">
-                            <span className="truncate">{s.name}</span>
-                          </div>
-                          <div className="mt-0.5 flex flex-wrap gap-1">
-                            <span className="rounded bg-zinc-800 px-1 text-[10px] text-zinc-400">
-                              {s.sector}
-                              {s.sectorRank ? ` #${s.sectorRank}` : ""}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-2 py-2 text-right font-mono">
-                          <div className="font-semibold text-zinc-100">${v.price.toFixed(2)}</div>
-                          <div className={`text-xs ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{fmtPct(v.changePct)}</div>
-                          {v.isLive ? (
-                            <div className="flex items-center justify-end gap-1 text-[9px] font-semibold uppercase text-emerald-400/80">
-                              <span className="h-1 w-1 rounded-full bg-emerald-400" />
-                              live
+        {/* Master-Detail Grid */}
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_440px]">
+          <div className="space-y-8 min-w-0">
+            {/* SECTION 1: 11 GICS Sector Grid (+ 12th Top-Rated Card) */}
+            <section aria-labelledby="sec-sectors">
+              <div className="mb-3 flex items-baseline justify-between">
+                <div>
+                  <h2 id="sec-sectors" className="text-lg font-bold text-white">
+                    1. GICS Sector Leaders (Top 3 per Sector)
+                  </h2>
+                  <p className="text-xs text-zinc-500">
+                    33 mega-cap leaders across all 11 GICS sectors · click any ticker to inspect chart &amp; option calculator
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
+                {(data.sectorLeaders || []).map((grp) => {
+                  const sectorStocks = grp.tickers
+                    .map((t) => byTicker.get(t))
+                    .filter((s): s is Stock => Boolean(s))
+                    .filter(matches);
+                  return (
+                    <div key={grp.slug} className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
+                      <div className="flex items-center justify-between border-b border-zinc-800/80 bg-zinc-900/70 px-3.5 py-2">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-200">{grp.name}</h3>
+                        <span className="font-mono text-[10px] text-zinc-500">Top 3</span>
+                      </div>
+                      <div className="divide-y divide-zinc-900">
+                        {sectorStocks.length === 0 ? (
+                          <div className="px-3.5 py-4 text-center text-xs text-zinc-600">No matches</div>
+                        ) : (
+                          sectorStocks.map((s) => {
+                            const v = view(s);
+                            const isSel = selected === s.ticker;
+                            return (
+                              <button
+                                key={s.ticker}
+                                type="button"
+                                onClick={() => setSelected(s.ticker)}
+                                aria-pressed={isSel}
+                                className={`flex w-full cursor-pointer items-center justify-between gap-2 border-l-[3px] px-3 py-2 text-left transition-colors ${
+                                  isSel ? "border-amber-400 bg-zinc-800/90" : "border-transparent hover:bg-zinc-900"
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-mono text-sm font-bold text-zinc-100">{s.ticker}</span>
+                                    {s.sectorRank && (
+                                      <span className="rounded bg-zinc-800 px-1 text-[10px] font-mono text-zinc-400">#{s.sectorRank}</span>
+                                    )}
+                                    {s.daysToEarnings !== null && s.daysToEarnings <= 14 && (
+                                      <span title={`Earnings in ${s.daysToEarnings}d`} className="text-[11px]">
+                                        ⚠️
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="truncate text-[11px] text-zinc-500 max-w-[115px]">{s.name}</div>
+                                </div>
+
+                                <div className="text-right font-mono">
+                                  <div className="text-xs font-semibold text-zinc-100">${v.price.toFixed(2)}</div>
+                                  <div className="flex items-center justify-end gap-1.5">
+                                    <LiveTag isLive={v.isLive} />
+                                    <span className={`text-[11px] ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                                      {fmtPct(v.changePct)}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                  <div className="text-right font-mono">
+                                    <div className="text-[10px] text-zinc-500">IV</div>
+                                    <div className="text-xs font-semibold text-amber-300">{s.iv.toFixed(0)}%</div>
+                                  </div>
+                                  <ScorePill stock={s} compact />
+                                </div>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* 12th Card: Top-Rated Summary Card for a balanced 3x4 grid */}
+                <div className="overflow-hidden rounded-xl border border-emerald-500/30 bg-zinc-950">
+                  <div className="flex items-center justify-between border-b border-emerald-500/20 bg-emerald-500/10 px-3.5 py-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-300">🟢 Top Theta Picks</h3>
+                    <span className="font-mono text-[10px] text-emerald-400/80">
+                      {counts.green}G · {counts.yellow}Y · {counts.red}R
+                    </span>
+                  </div>
+                  <div className="divide-y divide-zinc-900">
+                    {topRatedGreen.map((s) => {
+                      const v = view(s);
+                      const isSel = selected === s.ticker;
+                      return (
+                        <button
+                          key={s.ticker}
+                          type="button"
+                          onClick={() => setSelected(s.ticker)}
+                          aria-pressed={isSel}
+                          className={`flex w-full cursor-pointer items-center justify-between gap-2 border-l-[3px] px-3 py-2 text-left transition-colors ${
+                            isSel ? "border-amber-400 bg-zinc-800/90" : "border-transparent hover:bg-zinc-900"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono text-sm font-bold text-zinc-100">{s.ticker}</span>
+                              <span className="rounded bg-zinc-800 px-1 text-[10px] text-zinc-400">{s.sector}</span>
                             </div>
-                          ) : (
-                            <div className="text-[9px] uppercase text-zinc-600">snap</div>
-                          )}
-                        </td>
-                        <td className="px-2 py-2 text-right font-mono text-amber-300">
-                          {s.iv.toFixed(0)}%{s.ivSource === "proxy" && <span title="Proxy estimate (HV×1.1)" className="text-[9px] text-zinc-500"> est</span>}
-                        </td>
-                        <td className="px-2 py-2 text-right font-mono text-sky-300">{s.hv.toFixed(0)}%</td>
-                        <td className="hidden px-2 py-2 md:table-cell">
-                          <VolBar iv={s.iv} hv={s.hv} max={maxVol} />
-                        </td>
-                        <td className={`hidden px-2 py-2 text-right font-mono text-xs md:table-cell ${s.ivHvSpread >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                          {s.ivHvSpread >= 0 ? "+" : ""}
-                          {s.ivHvSpread.toFixed(1)}
-                          <div className="text-[10px] text-zinc-500">×{s.ivHvRatio.toFixed(2)}</div>
-                        </td>
-                        <td className="px-2 py-2">
-                          <EarningsBadge stock={s} />
-                        </td>
-                        <td className="px-3 py-2 text-right">
-                          <ScorePill stock={s} />
-                        </td>
+                            <div className="truncate text-[11px] text-zinc-500 max-w-[125px]">{s.name}</div>
+                          </div>
+                          <div className="text-right font-mono">
+                            <div className="text-xs font-semibold text-zinc-100">${v.price.toFixed(2)}</div>
+                            <div className={`text-[11px] ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{fmtPct(v.changePct)}</div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <div className="text-right font-mono">
+                              <div className="text-[10px] text-zinc-500">IV</div>
+                              <div className="text-xs font-semibold text-amber-300">{s.iv.toFixed(0)}%</div>
+                            </div>
+                            <ScorePill stock={s} compact />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* SECTION 2: Next 7-Day Earnings Radar */}
+            <section aria-labelledby="sec-earnings">
+              <div className="mb-3 flex items-baseline justify-between">
+                <div>
+                  <h2 id="sec-earnings" className="text-lg font-bold text-white">
+                    2. Upcoming Earnings (Next 7 Days)
+                  </h2>
+                  <p className="text-xs text-zinc-500">
+                    S&amp;P 500 constituents reporting within 7 calendar days · sorted soonest first · dodge binary gap risk
+                  </p>
+                </div>
+                <span className="font-mono text-xs text-zinc-500">{earnings7dStocks.length} tickers</span>
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[620px] border-collapse text-left text-sm">
+                    <thead className="bg-zinc-900 text-[11px] uppercase tracking-wide text-zinc-500">
+                      <tr>
+                        <th className="px-3 py-2">Ticker</th>
+                        <th className="px-2 py-2 text-right">Price</th>
+                        <th className="px-2 py-2">Earnings Countdown</th>
+                        <th className="px-2 py-2 text-right">IV / HV30</th>
+                        <th className="px-3 py-2 text-right">Score</th>
                       </tr>
-                    );
-                  })}
-                  {rows.length === 0 && (
-                    <tr>
-                      <td colSpan={8} className="px-3 py-10 text-center text-zinc-500">
-                        No tickers match. Even cows need the right pasture — loosen your filters.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-900">
+                      {earnings7dStocks.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="px-3 py-6 text-center text-xs text-zinc-500">
+                            No S&amp;P 500 earnings matching current filter in the next 7 days.
+                          </td>
+                        </tr>
+                      ) : (
+                        earnings7dStocks.map((s) => {
+                          const v = view(s);
+                          const isSel = selected === s.ticker;
+                          return (
+                            <tr
+                              key={s.ticker}
+                              onClick={() => setSelected(s.ticker)}
+                              aria-selected={isSel}
+                              className={`cursor-pointer transition-colors ${isSel ? "bg-zinc-800/90" : "hover:bg-zinc-900"}`}
+                            >
+                              <td className={`border-l-[3px] px-3 py-2 ${isSel ? "border-amber-400" : "border-transparent"}`}>
+                                <div className="font-mono font-bold text-zinc-100">{s.ticker}</div>
+                                <div className="truncate text-[11px] text-zinc-500 max-w-[180px]">{s.name} · {s.sector}</div>
+                              </td>
+                              <td className="px-2 py-2 text-right font-mono">
+                                <div className="font-semibold text-zinc-100">${v.price.toFixed(2)}</div>
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <LiveTag isLive={v.isLive} />
+                                  <span className={`text-xs ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{fmtPct(v.changePct)}</span>
+                                </div>
+                              </td>
+                              <td className="px-2 py-2">
+                                <EarningsBadge stock={s} inline />
+                              </td>
+                              <td className="px-2 py-2 text-right font-mono text-xs">
+                                <span className="font-semibold text-amber-300">{s.iv.toFixed(0)}%</span>
+                                <span className="text-zinc-600"> / </span>
+                                <span className="text-sky-300">{s.hv.toFixed(0)}%</span>
+                              </td>
+                              <td className="px-3 py-2 text-right">
+                                <ScorePill stock={s} />
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+
+            {/* SECTION 3: Previous Day Top Movers (Large Cap) */}
+            <section aria-labelledby="sec-movers">
+              <div className="mb-3 flex items-baseline justify-between">
+                <div>
+                  <h2 id="sec-movers" className="text-lg font-bold text-white">
+                    3. Previous Day Top Movers (Large Cap)
+                  </h2>
+                  <p className="text-xs text-zinc-500">
+                    Top S&amp;P 500 / ≥$50B market-cap movers by absolute previous-session move — spot elevated IV after sharp swings
+                  </p>
+                </div>
+                <span className="font-mono text-xs text-zinc-500">{moverStocks.length} tickers</span>
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+                    <thead className="bg-zinc-900 text-[11px] uppercase tracking-wide text-zinc-500">
+                      <tr>
+                        <th className="px-3 py-2">Ticker</th>
+                        <th className="px-2 py-2 text-right">Live / Snap Price</th>
+                        <th className="px-2 py-2 text-right">Prev Day %</th>
+                        <th className="px-2 py-2 text-right">IV %</th>
+                        <th className="px-2 py-2 text-right">IV–HV Spread</th>
+                        <th className="px-3 py-2 text-right">Score</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-900">
+                      {moverStocks.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="px-3 py-6 text-center text-xs text-zinc-500">
+                            No large-cap movers match the active filter.
+                          </td>
+                        </tr>
+                      ) : (
+                        moverStocks.map((s) => {
+                          const v = view(s);
+                          const isSel = selected === s.ticker;
+                          return (
+                            <tr
+                              key={s.ticker}
+                              onClick={() => setSelected(s.ticker)}
+                              aria-selected={isSel}
+                              className={`cursor-pointer transition-colors ${isSel ? "bg-zinc-800/90" : "hover:bg-zinc-900"}`}
+                            >
+                              <td className={`border-l-[3px] px-3 py-2 ${isSel ? "border-amber-400" : "border-transparent"}`}>
+                                <div className="font-mono font-bold text-zinc-100">{s.ticker}</div>
+                                <div className="truncate text-[11px] text-zinc-500 max-w-[190px]">{s.name} · {s.sector}</div>
+                              </td>
+                              <td className="px-2 py-2 text-right font-mono">
+                                <div className="font-semibold text-zinc-100">${v.price.toFixed(2)}</div>
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <LiveTag isLive={v.isLive} />
+                                  <span className={`text-[11px] ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{fmtPct(v.changePct)}</span>
+                                </div>
+                              </td>
+                              <td className="px-2 py-2 text-right font-mono">
+                                <span
+                                  className={`inline-block rounded px-1.5 py-0.5 text-xs font-bold ${
+                                    s.prevDayChangePct >= 0 ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300"
+                                  }`}
+                                >
+                                  {fmtPct(s.prevDayChangePct)}
+                                </span>
+                              </td>
+                              <td className="px-2 py-2 text-right font-mono text-amber-300">{s.iv.toFixed(0)}%</td>
+                              <td className={`px-2 py-2 text-right font-mono text-xs ${s.ivHvSpread >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                                {s.ivHvSpread >= 0 ? "+" : ""}
+                                {s.ivHvSpread.toFixed(1)} pts
+                              </td>
+                              <td className="px-3 py-2 text-right">
+                                <ScorePill stock={s} />
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
           </div>
 
-          {/* Detail panel: sticky side panel on desktop, full-screen sheet on mobile */}
+          {/* Sticky Right-Hand Detail & Calculator Panel */}
           {sel ? (
             <DetailPanel stock={sel} quote={live[sel.ticker]} liveAsOf={liveAsOf} onClose={() => setSelected(null)} />
           ) : (
-            <aside className="hidden rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500 lg:block">
+            <aside className="hidden rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500 xl:sticky xl:top-3 xl:block xl:self-start">
               <div className="mb-2 text-4xl">👈</div>
-              Pick a ticker to see its live chart, score breakdown and a quick CSP / covered-call premium estimate.
+              Pick any ticker from the Sector Grid, 7-Day Earnings, or Top Movers to inspect its live chart, IV/HV spread, score breakdown, and CSP / Covered Call estimator.
             </aside>
           )}
         </div>
@@ -425,7 +618,6 @@ function DetailPanel({ stock: s, quote, liveAsOf, onClose }: { stock: Stock; quo
   const chg = quote?.changePct ?? s.changePct;
   const [series, setSeries] = useState<{ sym: string; data: LiveSeries } | null>(null);
 
-  // Live 1D intraday series for the selected ticker (falls back to the snapshot series)
   useEffect(() => {
     let cancelled = false;
     fetchLiveSeries(s.ticker).then((d) => {
@@ -436,12 +628,13 @@ function DetailPanel({ stock: s, quote, liveAsOf, onClose }: { stock: Stock; quo
     };
   }, [s.ticker]);
   const intraday = series && series.sym === s.ticker ? series.data : s.intraday;
+
   const style = BAND_STYLE[s.band];
   const rangePos = s.high52 > s.low52 ? ((price - s.low52) / (s.high52 - s.low52)) * 100 : 50;
   const maxV = Math.max(s.iv, s.hv) * 1.15;
 
   return (
-    <aside className="fixed inset-0 z-40 overflow-y-auto bg-zinc-950 p-4 pb-8 lg:sticky lg:top-3 lg:z-10 lg:max-h-[calc(100vh-1.5rem)] lg:self-start lg:rounded-xl lg:border lg:border-zinc-800">
+    <aside className="fixed inset-0 z-40 overflow-y-auto bg-zinc-950 p-4 pb-8 xl:sticky xl:top-3 xl:z-10 xl:max-h-[calc(100vh-1.5rem)] xl:self-start xl:rounded-xl xl:border xl:border-zinc-800">
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="flex items-baseline gap-2">
@@ -484,7 +677,6 @@ function DetailPanel({ stock: s, quote, liveAsOf, onClose }: { stock: Stock; quo
         <PriceChart key={s.ticker} intraday={intraday} daily={s.daily} prevClose={quote?.prev ?? s.prevClose} />
       </div>
 
-      {/* IV vs HV */}
       <section className="mt-3 rounded-xl border border-zinc-800 bg-zinc-900/50 p-3">
         <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-zinc-400">Implied vs Realized Volatility</h3>
         {[
@@ -510,7 +702,6 @@ function DetailPanel({ stock: s, quote, liveAsOf, onClose }: { stock: Stock; quo
         </div>
       </section>
 
-      {/* Score breakdown */}
       <section className="mt-3 rounded-xl border border-zinc-800 bg-zinc-900/50 p-3">
         <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-zinc-400">Why {s.score}/10?</h3>
         {s.breakdown.map((b) => (
@@ -527,7 +718,6 @@ function DetailPanel({ stock: s, quote, liveAsOf, onClose }: { stock: Stock; quo
         ))}
       </section>
 
-      {/* Technicals */}
       <section className="mt-3 grid grid-cols-3 gap-2 text-center font-mono text-xs">
         {[
           ["RSI(14)", s.rsi !== null ? s.rsi.toFixed(0) : "—"],

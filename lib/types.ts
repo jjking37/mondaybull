@@ -18,6 +18,8 @@ export interface Stock {
   price: number;
   prevClose: number;
   changePct: number;
+  prevDayClose: number;
+  prevDayChangePct: number;
   high52: number;
   low52: number;
   hv: number;
@@ -41,12 +43,21 @@ export interface Stock {
   intraday: { t: number[]; c: number[] } | null;
 }
 
+export interface SectorLeaderGroup {
+  slug: string;
+  name: string;
+  tickers: string[];
+}
+
 export interface MarketData {
   generatedAt: string;
   generatedAtEt: string;
   etDate: string;
   benchmarks: Record<string, { price: number; changePct: number }>;
   sectors: { slug: string; name: string }[];
+  sectorLeaders: SectorLeaderGroup[];
+  earnings7d: string[];
+  largeCapMovers: string[];
   stocks: Stock[];
 }
 
