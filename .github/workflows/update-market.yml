@@ -1,0 +1,61 @@
+name: Update market data
+
+on:
+  schedule:
+    # Target slot (America/New_York): 07:00 AM ET on weekdays.
+    # GitHub cron is UTC-only, so both EDT (UTC-4 -> 11:00 UTC) and EST (UTC-5 -> 12:00 UTC)
+    # are listed; the "ET guard" step lets only the slot matching 07 AM ET proceed.
+    - cron: "0 11,12 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: market-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: ET guard
+        id: guard
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          HOUR=$(TZ=America/New_York date +%-H)
+          echo "ET hour: $HOUR (event: $EVENT)"
+          if [ "$EVENT" = "workflow_dispatch" ] || [ "$HOUR" = "7" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Not 07:00 ET slot; skipping."
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.guard.outputs.run == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.guard.outputs.run == 'true'
+        with:
+          node-version: "22"
+
+      - name: Fetch market data
+        if: steps.guard.outputs.run == 'true'
+        run: node scripts/update-market.mjs
+
+      # Build-Saver: commit (and therefore trigger a Cloudflare Pages build) only if data changed.
+      - name: Commit if changed
+        if: steps.guard.outputs.run == 'true'
+        run: |
+          if git diff --quiet -- data/market.json; then
+            echo "No data change — no commit, no deploy."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add data/market.json
+            git commit -m "data: market snapshot $(TZ=America/New_York date '+%Y-%m-%d %H:%M ET')"
+            git push
+          fi
