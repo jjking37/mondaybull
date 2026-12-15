@@ -5,7 +5,7 @@ export function Methodology({ faq }: { faq: { q: string; a: string }[] }) {
       <section id="methodology" className="mx-auto mt-10 max-w-4xl px-4">
         <h2 className="text-xl font-bold text-white">Methodology</h2>
         <p className="mt-2 text-sm leading-relaxed text-zinc-400">
-          MoneyMilker tracks about 50 S&amp;P 500 stocks: the three largest companies in each of the 11 GICS sectors, plus every large S&amp;P 500 company
+          MondayBull tracks about 50 S&amp;P 500 stocks: the three largest companies in each of the 11 GICS sectors, plus every large S&amp;P 500 company
           reporting earnings in the next 14 calendar days (duplicates merged so each stock appears once). Each stock gets a transparent 0–10 score for
           selling options premium.
         </p>
@@ -66,7 +66,7 @@ export function Methodology({ faq }: { faq: { q: string; a: string }[] }) {
 
       <footer className="mt-10 border-t border-zinc-800 bg-zinc-950 py-8">
         <div className="mx-auto max-w-4xl px-4 text-xs leading-relaxed text-zinc-500">
-          <p className="font-semibold text-zinc-400">🐄 MoneyMilker — Milk Theta, Dodge Landmines.</p>
+          <p className="font-semibold text-zinc-400">🐂 MondayBull — Disciplined Theta, Zero Landmines.</p>
           <p className="mt-2">
             Disclaimer: Informational &amp; educational market data only; not investment, tax or financial advice. Options involve significant risk and are not
             suitable for all investors. Scores are rule-based screens, not recommendations. Data may be delayed, estimated or inaccurate; implied volatility

@@ -38,7 +38,7 @@ export function Estimator({ stock, price }: { stock: Stock; price: number }) {
   return (
     <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <h3 className="text-sm font-bold text-zinc-100">🥛 Quick Premium Estimator</h3>
+        <h3 className="text-sm font-bold text-zinc-100">🐂 Quick Premium Estimator</h3>
         <div className="inline-flex rounded-md border border-zinc-800 bg-zinc-900 p-0.5 text-xs font-semibold">
           {(["CSP", "CC"] as const).map((m) => (
             <button

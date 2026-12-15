@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * MoneyMilker data pipeline.
+ * MondayBull data pipeline.
  *
  * Universe  = Top 3 market-cap leaders per GICS sector (from a curated candidate pool,
  *             ranked by live market cap)  +  S&P 500 names reporting earnings in the next 14 days
@@ -259,7 +259,7 @@ async function earningsMove(sym, daily, todayStr) {
 // ---------- main ----------
 async function main() {
   const todayStr = etDate();
-  console.log(`MoneyMilker update — ET date ${todayStr}`);
+  console.log(`MondayBull update — ET date ${todayStr}`);
   const session = await yahooSession();
   console.log(session ? "Yahoo session OK" : "Yahoo session unavailable (options IV will use proxy)");
 

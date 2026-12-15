@@ -133,7 +133,7 @@ function VolBar({ iv, hv, max }: { iv: number; hv: number; max: number }) {
 
 const fmtPct = (n: number, d = 2) => `${n >= 0 ? "+" : ""}${n.toFixed(d)}%`;
 
-export function MoneyMilkerApp({ data }: { data: MarketData }) {
+export function MondayBullApp({ data }: { data: MarketData }) {
   const [tab, setTab] = useState<Tab>("all");
   const [sector, setSector] = useState("all");
   const [q, setQ] = useState("");
@@ -255,14 +255,14 @@ export function MoneyMilkerApp({ data }: { data: MarketData }) {
         <div className="mx-auto max-w-[1500px] px-4 py-6">
           <div className="flex items-center gap-3">
             <span className="text-3xl" aria-hidden>
-              🐄
+              🐂
             </span>
             <div>
               <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-                Money<span className="text-amber-400">Milker</span>
+                Monday<span className="text-amber-400">Bull</span>
               </h1>
-              <p className="text-sm font-semibold text-zinc-300 sm:text-base">S&amp;P 500 Cash Cows &amp; 14-Day Earnings Radar</p>
-              <p className="text-xs italic text-amber-300/80">Milk Theta, Dodge Landmines.</p>
+              <p className="text-sm font-semibold text-zinc-300 sm:text-base">S&amp;P 500 Sector Leaders &amp; 14-Day Earnings Radar for Options Sellers</p>
+              <p className="text-xs italic text-amber-300/80">Disciplined Theta, Zero Landmines.</p>
             </div>
           </div>
         </div>

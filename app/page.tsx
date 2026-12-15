@@ -1,6 +1,6 @@
 import marketJson from "@/data/market.json";
 import type { MarketData } from "@/lib/types";
-import { MoneyMilkerApp } from "@/components/MoneyMilkerApp";
+import { MondayBullApp } from "@/components/MondayBullApp";
 import { Methodology } from "@/components/Methodology";
 
 const data = marketJson as unknown as MarketData;
@@ -30,9 +30,9 @@ export default function Home() {
     "@graph": [
       {
         "@type": "WebSite",
-        name: "MoneyMilker",
-        url: "https://moneymilker.com",
-        description: "S&P 500 Cash Cows & 14-Day Earnings Radar — Milk Theta, Dodge Landmines.",
+        name: "MondayBull",
+        url: "https://mondaybull.com",
+        description: "MondayBull — S&P 500 Sector Leaders & 14-Day Earnings Radar for Options Sellers.",
       },
       {
         "@type": "FAQPage",
@@ -47,7 +47,7 @@ export default function Home() {
   return (
     <main>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
-      <MoneyMilkerApp data={data} />
+      <MondayBullApp data={data} />
       <Methodology faq={FAQ} />
     </main>
   );
