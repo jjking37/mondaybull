@@ -1,3 +1,5 @@
+import Image from "next/image";
+
 export function Methodology({ faq }: { faq: { q: string; a: string }[] }) {
   const adClient = process.env.NEXT_PUBLIC_ADSENSE_CLIENT_ID;
   return (
@@ -66,7 +68,18 @@ export function Methodology({ faq }: { faq: { q: string; a: string }[] }) {
 
       <footer className="mt-10 border-t border-zinc-800 bg-zinc-950 py-8">
         <div className="mx-auto max-w-4xl px-4 text-xs leading-relaxed text-zinc-500">
-          <p className="font-semibold text-zinc-400">🐂 MondayBull — Disciplined Theta, Zero Landmines.</p>
+          <div className="flex items-center gap-2.5">
+            <Image
+              src="/logo-mark.png"
+              alt="MondayBull"
+              width={28}
+              height={28}
+              className="h-7 w-7 shrink-0 rounded-lg bg-white p-0.5 object-contain"
+            />
+            <p className="font-semibold text-zinc-300">
+              MondayBull — <span className="text-emerald-400">Every Trading Day • 8:00 AM EST Update</span>
+            </p>
+          </div>
           <p className="mt-2">
             Disclaimer: Informational &amp; educational market data only; not investment, tax or financial advice. Options involve significant risk and are not
             suitable for all investors. Scores are rule-based screens, not recommendations. Data may be delayed, estimated or inaccurate; implied volatility

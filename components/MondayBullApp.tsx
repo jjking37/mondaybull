@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Image from "next/image";
 import type { Band, LiveQuote, LiveSeries, MarketData, Stock } from "@/lib/types";
 import { fetchLiveQuotes, fetchLiveSeries } from "@/lib/live";
 import { PriceChart } from "./PriceChart";
@@ -262,10 +263,15 @@ export function MondayBullApp({ data }: { data: MarketData }) {
       <header className="border-b border-zinc-800 bg-gradient-to-b from-zinc-900 to-zinc-950">
         <div className="mx-auto max-w-[1520px] px-4 py-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <span className="text-3xl" aria-hidden>
-                🐂
-              </span>
+            <div className="flex items-center gap-3.5">
+              <Image
+                src="/logo-mark.png"
+                alt="MondayBull Logo"
+                width={56}
+                height={56}
+                priority
+                className="h-12 w-12 shrink-0 rounded-xl bg-white p-1 object-contain shadow-md ring-1 ring-white/15 sm:h-14 sm:w-14"
+              />
               <div>
                 <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
                   Monday<span className="text-amber-400">Bull</span>
@@ -273,7 +279,13 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                 <p className="text-sm font-semibold text-zinc-300 sm:text-base">
                   S&amp;P 500 Sector Leaders &amp; 14-Day Earnings Radar for Options Sellers
                 </p>
-                <p className="text-xs italic text-amber-300/80">Disciplined Theta, Zero Landmines.</p>
+                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs">
+                  <span className="font-semibold tracking-wide text-emerald-400">
+                    Every Trading Day • 8:00 AM EST Update
+                  </span>
+                  <span className="hidden text-zinc-600 sm:inline">|</span>
+                  <span className="italic text-amber-300/80">Disciplined Theta, Zero Landmines.</span>
+                </p>
               </div>
             </div>
             <WeeklyRadar />
