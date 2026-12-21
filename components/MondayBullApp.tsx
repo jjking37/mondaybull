@@ -267,10 +267,10 @@ export function MondayBullApp({ data }: { data: MarketData }) {
               <Image
                 src="/logo-mark.png"
                 alt="MondayBull Logo"
-                width={56}
-                height={56}
+                width={112}
+                height={112}
                 priority
-                className="h-12 w-12 shrink-0 rounded-xl bg-white p-1 object-contain shadow-md ring-1 ring-white/15 sm:h-14 sm:w-14"
+                className="h-24 w-24 shrink-0 rounded-xl bg-zinc-950 object-contain ring-1 ring-zinc-800/80 sm:h-28 sm:w-28"
               />
               <div>
                 <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">

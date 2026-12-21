@@ -72,9 +72,9 @@ export function Methodology({ faq }: { faq: { q: string; a: string }[] }) {
             <Image
               src="/logo-mark.png"
               alt="MondayBull"
-              width={28}
-              height={28}
-              className="h-7 w-7 shrink-0 rounded-lg bg-white p-0.5 object-contain"
+              width={56}
+              height={56}
+              className="h-14 w-14 shrink-0 rounded-xl bg-zinc-950 object-contain ring-1 ring-zinc-800/80"
             />
             <p className="font-semibold text-zinc-300">
               MondayBull — <span className="text-emerald-400">Every Trading Day • 8:00 AM EST Update</span>
