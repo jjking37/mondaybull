@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
+import { trackEvent } from "@/lib/analytics";
 
 type Range = "1D" | "1M" | "3M";
 
@@ -64,7 +65,14 @@ export function PriceChart({ intraday, daily, prevClose }: Props) {
           {(["1D", "1M", "3M"] as Range[]).map((r) => (
             <button
               key={r}
-              onClick={() => setRange(r)}
+              onClick={() => {
+                setRange(r);
+                trackEvent("tool_use", {
+                  tool_name: "price_chart",
+                  action: `range_${r}`,
+                  source_page: typeof window !== "undefined" ? window.location.pathname || "/" : "/",
+                });
+              }}
               className={`cursor-pointer rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
                 range === r ? "bg-zinc-700 text-white" : "text-zinc-400 hover:text-zinc-200"
               }`}

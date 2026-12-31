@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { blackScholes } from "@/lib/bs";
+import { trackEvent } from "@/lib/analytics";
 import type { Stock } from "@/lib/types";
 
 function Stat({ label, value, accent }: { label: string; value: string; accent?: string }) {
@@ -22,6 +23,11 @@ export function Estimator({ stock, price }: { stock: Stock; price: number }) {
   const switchMode = (m: "CSP" | "CC") => {
     setMode(m);
     setOffset(m === "CSP" ? -5 : 5);
+    trackEvent("tool_use", {
+      tool_name: "premium_estimator",
+      action: `mode_${m}`,
+      source_page: typeof window !== "undefined" ? window.location.pathname || "/" : "/",
+    });
   };
 
   const out = useMemo(() => {
@@ -61,19 +67,49 @@ export function Estimator({ stock, price }: { stock: Stock; price: number }) {
               {offset}%)
             </span>
           </span>
-          <input type="range" min={-20} max={20} step={1} value={offset} onChange={(e) => setOffset(+e.target.value)} className="mt-1 w-full accent-amber-400" />
+          <input
+            type="range"
+            min={-20}
+            max={20}
+            step={1}
+            value={offset}
+            onChange={(e) => setOffset(+e.target.value)}
+            onPointerUp={() => trackEvent("tool_use", { tool_name: "premium_estimator", action: "adjust_strike", source_page: "/" })}
+            onKeyUp={() => trackEvent("tool_use", { tool_name: "premium_estimator", action: "adjust_strike", source_page: "/" })}
+            className="mt-1 w-full accent-amber-400"
+          />
         </label>
         <label className="text-xs text-zinc-400">
           <span className="block whitespace-nowrap">
             DTE <span className="font-mono text-zinc-200">{dte}d</span>
           </span>
-          <input type="range" min={7} max={60} step={1} value={dte} onChange={(e) => setDte(+e.target.value)} className="mt-1 w-full accent-amber-400" />
+          <input
+            type="range"
+            min={7}
+            max={60}
+            step={1}
+            value={dte}
+            onChange={(e) => setDte(+e.target.value)}
+            onPointerUp={() => trackEvent("tool_use", { tool_name: "premium_estimator", action: "adjust_dte", source_page: "/" })}
+            onKeyUp={() => trackEvent("tool_use", { tool_name: "premium_estimator", action: "adjust_dte", source_page: "/" })}
+            className="mt-1 w-full accent-amber-400"
+          />
         </label>
         <label className="text-xs text-zinc-400">
           <span className="block whitespace-nowrap">
             IV <span className="font-mono text-zinc-200">{iv}%</span>
           </span>
-          <input type="range" min={10} max={150} step={1} value={iv} onChange={(e) => setIv(+e.target.value)} className="mt-1 w-full accent-amber-400" />
+          <input
+            type="range"
+            min={10}
+            max={150}
+            step={1}
+            value={iv}
+            onChange={(e) => setIv(+e.target.value)}
+            onPointerUp={() => trackEvent("tool_use", { tool_name: "premium_estimator", action: "adjust_iv", source_page: "/" })}
+            onKeyUp={() => trackEvent("tool_use", { tool_name: "premium_estimator", action: "adjust_iv", source_page: "/" })}
+            className="mt-1 w-full accent-amber-400"
+          />
         </label>
       </div>
 

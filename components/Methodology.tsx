@@ -1,4 +1,7 @@
+"use client";
+
 import Image from "next/image";
+import { trackEvent } from "@/lib/analytics";
 
 export function Methodology({ faq }: { faq: { q: string; a: string }[] }) {
   const adClient = process.env.NEXT_PUBLIC_ADSENSE_CLIENT_ID;
@@ -50,7 +53,19 @@ export function Methodology({ faq }: { faq: { q: string; a: string }[] }) {
         <h2 className="text-xl font-bold text-white">FAQ</h2>
         <div className="mt-3 space-y-2">
           {faq.map((f) => (
-            <details key={f.q} className="group rounded-xl border border-zinc-800 bg-zinc-900/40 p-3">
+            <details
+              key={f.q}
+              onToggle={(e) => {
+                if (e.currentTarget.open) {
+                  trackEvent("tool_use", {
+                    tool_name: "methodology_faq",
+                    action: "expand_faq",
+                    source_page: typeof window !== "undefined" ? window.location.pathname || "/" : "/",
+                  });
+                }
+              }}
+              className="group rounded-xl border border-zinc-800 bg-zinc-900/40 p-3"
+            >
               <summary className="cursor-pointer text-sm font-semibold text-zinc-100">{f.q}</summary>
               <p className="mt-2 text-sm leading-relaxed text-zinc-400">{f.a}</p>
             </details>

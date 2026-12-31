@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
+import { trackEvent } from "@/lib/analytics";
 import type { Band, LiveQuote, LiveSeries, MarketData, Stock } from "@/lib/types";
 import { fetchLiveQuotes, fetchLiveSeries } from "@/lib/live";
 import { PriceChart } from "./PriceChart";
@@ -107,7 +108,22 @@ function WeeklyRadar() {
             </button>
           </div>
           <p className="mt-1 text-xs text-zinc-400">One short email every Monday: the 🟢 Suitable names and the earnings landmines to dodge. Free, unsubscribe anytime.</p>
-          <form method="POST" action={endpoint || undefined} target="_blank" onSubmit={(e) => !endpoint && e.preventDefault()} className="mt-2 flex gap-2">
+          <form
+            method="POST"
+            action={endpoint || undefined}
+            target="_blank"
+            onSubmit={(e) => {
+              if (!endpoint) {
+                e.preventDefault();
+                return;
+              }
+              trackEvent("form_submit", {
+                form_type: "weekly_radar_signup",
+                source_page: typeof window !== "undefined" ? window.location.pathname || "/" : "/",
+              });
+            }}
+            className="mt-2 flex gap-2"
+          >
             <input
               type="email"
               name="email"
@@ -136,6 +152,28 @@ export function MondayBullApp({ data }: { data: MarketData }) {
   const [live, setLive] = useState<Record<string, LiveQuote>>({});
   const [liveAsOf, setLiveAsOf] = useState<number | null>(null);
   const [liveState, setLiveState] = useState<"loading" | "live" | "snapshot">("loading");
+
+  const selectTicker = (ticker: string, section: string) => {
+    setSelected(ticker);
+    trackEvent("tool_use", {
+      tool_name: "ticker_inspector",
+      action: `select_${section}_${ticker}`,
+      source_page: typeof window !== "undefined" ? window.location.pathname || "/" : "/",
+    });
+  };
+
+  useEffect(() => {
+    const trimmed = q.trim();
+    if (!trimmed) return;
+    const id = setTimeout(() => {
+      trackEvent("tool_use", {
+        tool_name: "ticker_search",
+        action: "search",
+        source_page: typeof window !== "undefined" ? window.location.pathname || "/" : "/",
+      });
+    }, 600);
+    return () => clearTimeout(id);
+  }, [q]);
 
   useEffect(() => {
     let cancelled = false;
@@ -299,7 +337,14 @@ export function MondayBullApp({ data }: { data: MarketData }) {
           {filterPills.map((t) => (
             <button
               key={t.key}
-              onClick={() => setFilter(t.key)}
+              onClick={() => {
+                setFilter(t.key);
+                trackEvent("tool_use", {
+                  tool_name: "score_filter",
+                  action: `filter_${t.key}`,
+                  source_page: typeof window !== "undefined" ? window.location.pathname || "/" : "/",
+                });
+              }}
               className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                 filter === t.key ? "bg-amber-400 text-zinc-950" : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
               }`}
@@ -355,7 +400,7 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                               <button
                                 key={s.ticker}
                                 type="button"
-                                onClick={() => setSelected(s.ticker)}
+                                onClick={() => selectTicker(s.ticker, "sector")}
                                 aria-pressed={isSel}
                                 className={`flex w-full cursor-pointer items-center justify-between gap-2 border-l-[3px] px-3 py-2 text-left transition-colors ${
                                   isSel ? "border-amber-400 bg-zinc-800/90" : "border-transparent hover:bg-zinc-900"
@@ -418,7 +463,7 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                         <button
                           key={s.ticker}
                           type="button"
-                          onClick={() => setSelected(s.ticker)}
+                          onClick={() => selectTicker(s.ticker, "top_picks")}
                           aria-pressed={isSel}
                           className={`flex w-full cursor-pointer items-center justify-between gap-2 border-l-[3px] px-3 py-2 text-left transition-colors ${
                             isSel ? "border-amber-400 bg-zinc-800/90" : "border-transparent hover:bg-zinc-900"
@@ -490,7 +535,7 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                           return (
                             <tr
                               key={s.ticker}
-                              onClick={() => setSelected(s.ticker)}
+                              onClick={() => selectTicker(s.ticker, "earnings7d")}
                               aria-selected={isSel}
                               className={`cursor-pointer transition-colors ${isSel ? "bg-zinc-800/90" : "hover:bg-zinc-900"}`}
                             >
@@ -567,7 +612,7 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                           return (
                             <tr
                               key={s.ticker}
-                              onClick={() => setSelected(s.ticker)}
+                              onClick={() => selectTicker(s.ticker, "movers")}
                               aria-selected={isSel}
                               className={`cursor-pointer transition-colors ${isSel ? "bg-zinc-800/90" : "hover:bg-zinc-900"}`}
                             >
