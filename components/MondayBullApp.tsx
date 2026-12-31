@@ -16,6 +16,7 @@ import { fetchLiveQuotes, fetchLiveSeries } from "@/lib/live";
 import { PriceChart } from "./PriceChart";
 import { ScoreHistoryChart } from "./ScoreHistoryChart";
 import { Estimator } from "./Estimator";
+import { TopNavBar, type NavSectionKey } from "./TopNavBar";
 
 type ScoreFilter = "all" | "green" | "yellow" | "red";
 type EarningsSort = "score" | "soonest" | "avg_move" | "iv_hv";
@@ -255,6 +256,20 @@ export function MondayBullApp({ data }: { data: MarketData }) {
     });
   };
 
+  const handleJumpSection = (sectionId: string, key: NavSectionKey) => {
+    if ((key === "score_history" || key === "estimator") && !selected) {
+      const fallback = data.hotPicks?.[0]?.ticker ?? data.stocks[0]?.ticker ?? null;
+      if (fallback) {
+        setSelected(fallback);
+        setTimeout(() => {
+          document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }, 80);
+        return;
+      }
+    }
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   useEffect(() => {
     const trimmed = q.trim();
     if (!trimmed) return;
@@ -463,6 +478,21 @@ export function MondayBullApp({ data }: { data: MarketData }) {
         </div>
       </header>
 
+      {/* Hero Intro Bar */}
+      <div className="border-b border-zinc-800/80 bg-zinc-900/50">
+        <div className="mx-auto max-w-[1520px] px-4 py-2 text-xs font-medium text-zinc-300">
+          {copy.heroIntroBar}
+        </div>
+      </div>
+
+      {/* Sticky Top Navigation Tab Bar */}
+      <TopNavBar
+        locale={locale}
+        hotPickCount={(data.hotPicks || []).length}
+        earningsCount={(data.earnings7d || []).length}
+        onJumpSection={handleJumpSection}
+      />
+
       <div className="mx-auto max-w-[1520px] px-4 py-4">
         {/* Global search & score filter bar */}
         <div className="mb-5 flex flex-wrap items-center gap-2">
@@ -498,7 +528,7 @@ export function MondayBullApp({ data }: { data: MarketData }) {
           <div className="min-w-0 space-y-8">
             {/* HOT PICK: Daily 08:00 ET Pre-Market Focus */}
             {(data.hotPicks || []).length > 0 && (
-              <section aria-labelledby="sec-hotpick">
+              <section id="hot-pick" aria-labelledby="sec-hotpick" className="scroll-mt-16">
                 <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
                   <div>
                     <h2 id="sec-hotpick" className="text-lg font-bold text-white">
@@ -701,7 +731,7 @@ export function MondayBullApp({ data }: { data: MarketData }) {
             </section>
 
             {/* SECTION 2: Next 7-Day Earnings Radar */}
-            <section aria-labelledby="sec-earnings">
+            <section id="upcoming-earnings" aria-labelledby="sec-earnings" className="scroll-mt-16">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 id="sec-earnings" className="text-lg font-bold text-white">
@@ -942,7 +972,7 @@ export function MondayBullApp({ data }: { data: MarketData }) {
               onClose={() => setSelected(null)}
             />
           ) : (
-            <aside className="hidden rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500 xl:sticky xl:top-3 xl:block xl:self-start">
+            <aside className="hidden rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500 xl:sticky xl:top-14 xl:block xl:self-start">
               <div className="mb-2 text-4xl">👈</div>
               {copy.detailEmptyPrompt}
             </aside>
@@ -990,7 +1020,7 @@ function DetailPanel({
   const maxV = Math.max(s.iv, s.hv) * 1.15;
 
   return (
-    <aside className="fixed inset-0 z-40 overflow-y-auto bg-zinc-950 p-4 pb-8 xl:sticky xl:top-3 xl:z-10 xl:max-h-[calc(100vh-1.5rem)] xl:self-start xl:rounded-xl xl:border xl:border-zinc-800">
+    <aside className="fixed inset-0 z-40 overflow-y-auto bg-zinc-950 p-4 pb-8 xl:sticky xl:top-14 xl:z-10 xl:max-h-[calc(100vh-4.5rem)] xl:self-start xl:rounded-xl xl:border xl:border-zinc-800">
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="flex items-baseline gap-2">
@@ -1099,11 +1129,11 @@ function DetailPanel({
         </div>
       </div>
 
-      <div className="mt-3">
+      <div id="score-history" className="mt-3 scroll-mt-16">
         <ScoreHistoryChart points={historyPoints} locale={locale} />
       </div>
 
-      <div className="mt-3 pb-8">
+      <div id="estimator" className="mt-3 pb-8 scroll-mt-16">
         <Estimator key={s.ticker} stock={s} price={price} />
       </div>
     </aside>

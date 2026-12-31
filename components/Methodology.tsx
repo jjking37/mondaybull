@@ -13,7 +13,7 @@ export function Methodology() {
 
   return (
     <>
-      <section id="methodology" className="mx-auto mt-10 max-w-4xl px-4">
+      <section id="methodology" className="mx-auto mt-10 max-w-4xl px-4 scroll-mt-16">
         <h2 className="text-xl font-bold text-white">{copy.methodologyTitle}</h2>
         <p className="mt-2 text-sm leading-relaxed text-zinc-400">{copy.methodologyIntro}</p>
         <div className="mt-4 overflow-x-auto rounded-xl border border-zinc-800">
