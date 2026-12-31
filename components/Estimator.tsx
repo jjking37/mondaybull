@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 import { blackScholes } from "@/lib/bs";
 import { trackEvent } from "@/lib/analytics";
+import { useLanguage } from "./LanguageProvider";
+import { t } from "@/lib/i18n";
 import type { Stock } from "@/lib/types";
 
 function Stat({ label, value, accent }: { label: string; value: string; accent?: string }) {
@@ -15,6 +17,8 @@ function Stat({ label, value, accent }: { label: string; value: string; accent?:
 }
 
 export function Estimator({ stock, price }: { stock: Stock; price: number }) {
+  const { locale } = useLanguage();
+  const copy = t(locale);
   const [mode, setMode] = useState<"CSP" | "CC">("CSP");
   const [offset, setOffset] = useState(-5); // % from spot
   const [dte, setDte] = useState(30);
@@ -44,7 +48,7 @@ export function Estimator({ stock, price }: { stock: Stock; price: number }) {
   return (
     <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <h3 className="text-sm font-bold text-zinc-100">🐂 Quick Premium Estimator</h3>
+        <h3 className="text-sm font-bold text-zinc-100">🐂 {copy.estTitle}</h3>
         <div className="inline-flex rounded-md border border-zinc-800 bg-zinc-900 p-0.5 text-xs font-semibold">
           {(["CSP", "CC"] as const).map((m) => (
             <button
@@ -52,7 +56,7 @@ export function Estimator({ stock, price }: { stock: Stock; price: number }) {
               onClick={() => switchMode(m)}
               className={`cursor-pointer rounded px-2.5 py-1 ${mode === m ? "bg-amber-400 text-zinc-950" : "text-zinc-400 hover:text-zinc-200"}`}
             >
-              {m === "CSP" ? "Cash-Secured Put" : "Covered Call"}
+              {m === "CSP" ? copy.cspMode : copy.ccMode}
             </button>
           ))}
         </div>
@@ -61,7 +65,7 @@ export function Estimator({ stock, price }: { stock: Stock; price: number }) {
       <div className="grid gap-3 sm:grid-cols-3">
         <label className="text-xs text-zinc-400">
           <span className="block whitespace-nowrap">
-            Strike{" "}
+            {copy.strikeLabel}{" "}
             <span className="font-mono text-zinc-200">
               ${out.strike.toFixed(0)} ({offset > 0 ? "+" : ""}
               {offset}%)
@@ -81,7 +85,7 @@ export function Estimator({ stock, price }: { stock: Stock; price: number }) {
         </label>
         <label className="text-xs text-zinc-400">
           <span className="block whitespace-nowrap">
-            DTE <span className="font-mono text-zinc-200">{dte}d</span>
+            {copy.dteLabel} <span className="font-mono text-zinc-200">{dte}{copy.daysUnit}</span>
           </span>
           <input
             type="range"
@@ -97,7 +101,7 @@ export function Estimator({ stock, price }: { stock: Stock; price: number }) {
         </label>
         <label className="text-xs text-zinc-400">
           <span className="block whitespace-nowrap">
-            IV <span className="font-mono text-zinc-200">{iv}%</span>
+            {copy.ivLabel} <span className="font-mono text-zinc-200">{iv}%</span>
           </span>
           <input
             type="range"
@@ -114,16 +118,15 @@ export function Estimator({ stock, price }: { stock: Stock; price: number }) {
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-        <Stat label="Premium / share" value={`$${out.prem.toFixed(2)}`} accent="text-emerald-400" />
-        <Stat label="Per contract" value={`$${out.perContract.toFixed(0)}`} accent="text-emerald-400" />
-        <Stat label={mode === "CSP" ? "Collateral" : "Stock value"} value={`$${out.capital.toLocaleString("en-US", { maximumFractionDigits: 0 })}`} />
-        <Stat label="Return (period)" value={`${out.roc.toFixed(2)}%`} />
-        <Stat label="Annualized ROC" value={`${out.annual.toFixed(1)}%`} accent="text-amber-300" />
-        <Stat label="Breakeven" value={`$${out.breakeven.toFixed(2)}`} />
+        <Stat label={copy.premShare} value={`$${out.prem.toFixed(2)}`} accent="text-emerald-400" />
+        <Stat label={copy.perContract} value={`$${out.perContract.toFixed(0)}`} accent="text-emerald-400" />
+        <Stat label={mode === "CSP" ? copy.collateral : copy.stockValue} value={`$${out.capital.toLocaleString("en-US", { maximumFractionDigits: 0 })}`} />
+        <Stat label={copy.returnPeriod} value={`${out.roc.toFixed(2)}%`} />
+        <Stat label={copy.annualizedRoc} value={`${out.annual.toFixed(1)}%`} accent="text-amber-300" />
+        <Stat label={copy.breakeven} value={`$${out.breakeven.toFixed(2)}`} />
       </div>
       <p className="mt-2 text-[11px] leading-relaxed text-zinc-500">
-        ~{(out.probOtm * 100).toFixed(0)}% model probability of expiring worthless. Black-Scholes estimate using the IV above (r = 4.5%, no dividends) — real
-        bid/ask will differ. Educational only.
+        ~{(out.probOtm * 100).toFixed(0)}% {copy.estFootnote}
       </p>
       <a
         href={process.env.NEXT_PUBLIC_AFFILIATE_URL || "https://www.google.com/search?q=compare+options+trading+commissions"}
@@ -131,8 +134,8 @@ export function Estimator({ stock, price }: { stock: Stock; price: number }) {
         rel="sponsored nofollow noopener noreferrer"
         className="mt-3 flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/70 px-3 py-2 text-xs font-semibold text-amber-300 hover:border-amber-400/50 hover:bg-zinc-900"
       >
-        <span>Compare options commissions for this setup →</span>
-        <span className="text-[10px] font-normal uppercase tracking-wide text-zinc-600">Ad</span>
+        <span>{copy.affiliateCta}</span>
+        <span className="text-[10px] font-normal uppercase tracking-wide text-zinc-600">{copy.adLabel}</span>
       </a>
     </div>
   );

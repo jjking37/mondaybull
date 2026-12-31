@@ -48,7 +48,7 @@ export default function Home() {
     <main>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
       <MondayBullApp data={data} />
-      <Methodology faq={FAQ} />
+      <Methodology />
     </main>
   );
 }
