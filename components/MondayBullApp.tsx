@@ -21,6 +21,8 @@ import { TopNavBar, type NavSectionKey } from "./TopNavBar";
 type ScoreFilter = "all" | "green" | "yellow" | "red";
 type EarningsSort = "score" | "soonest" | "avg_move" | "iv_hv";
 
+const WATCHLIST_KEY = "mondaybull_watchlist";
+
 const BAND_STYLE: Record<Band, { pill: string; dot: string; labelEn: string; labelZh: string; text: string }> = {
   green: { pill: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/40", dot: "bg-emerald-400", labelEn: "Suitable to Trade", labelZh: "适合交易", text: "text-emerald-400" },
   yellow: { pill: "bg-amber-400/15 text-amber-300 ring-amber-400/40", dot: "bg-amber-400", labelEn: "Uncertain", labelZh: "信号中性", text: "text-amber-300" },
@@ -153,15 +155,33 @@ function EarningsBadge({ stock, locale, showImplied = false }: { stock: Stock; l
   );
 }
 
-function LiveTag({ isLive, locale }: { isLive: boolean; locale: Locale }) {
+function StarToggle({
+  ticker,
+  active,
+  locale,
+  onToggle,
+}: {
+  ticker: string;
+  active: boolean;
+  locale: Locale;
+  onToggle: (ticker: string) => void;
+}) {
   const copy = t(locale);
-  return isLive ? (
-    <span className="inline-flex items-center gap-1 text-[9px] font-semibold uppercase text-emerald-400/85">
-      <span className="h-1 w-1 rounded-full bg-emerald-400" />
-      {copy.liveBadge}
-    </span>
-  ) : (
-    <span className="text-[9px] uppercase text-zinc-600">snap</span>
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle(ticker);
+      }}
+      aria-label={active ? copy.removeFromWatchlist : copy.addToWatchlist}
+      title={active ? copy.removeFromWatchlist : copy.addToWatchlist}
+      className={`cursor-pointer rounded px-1 text-sm leading-none transition-colors ${
+        active ? "text-amber-400 hover:text-amber-300" : "text-zinc-600 hover:text-zinc-300"
+      }`}
+    >
+      {active ? "★" : "☆"}
+    </button>
   );
 }
 
@@ -179,7 +199,7 @@ function WeeklyRadar({ locale }: { locale: Locale }) {
         📬 {copy.weeklyRadarBtn}
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-30 mt-2 w-72 rounded-xl border border-zinc-700 bg-zinc-900 p-3 text-left shadow-2xl">
+        <div className="absolute right-0 top-full z-40 mt-2 w-72 rounded-xl border border-zinc-700 bg-zinc-900 p-3 text-left shadow-2xl">
           <div className="flex items-start justify-between">
             <div className="text-sm font-bold text-white">{copy.weeklyRadarTitle}</div>
             <button onClick={() => setOpen(false)} aria-label="Close" className="cursor-pointer text-zinc-500 hover:text-zinc-200">
@@ -229,14 +249,59 @@ export function MondayBullApp({ data }: { data: MarketData }) {
   const copy = t(locale);
 
   const [filter, setFilter] = useState<ScoreFilter>("all");
+  const [showAllSectors, setShowAllSectors] = useState(false);
   const [earningsMode, setEarningsMode] = useState<"er_play" | "dodge_risk">("er_play");
   const [earningsSort, setEarningsSort] = useState<EarningsSort>("score");
   const [q, setQ] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
+  const [watchlist, setWatchlist] = useState<string[]>([]);
   const [live, setLive] = useState<Record<string, LiveQuote>>({});
   const [liveAsOf, setLiveAsOf] = useState<number | null>(null);
   const [liveState, setLiveState] = useState<"loading" | "live" | "snapshot">("loading");
   const [scoreHistory, setScoreHistory] = useState<Record<string, ScoreHistoryPoint[]>>({});
+
+  // Default-select highest-scoring Hot Pick on desktop (>= 1280px) and load saved watchlist
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(WATCHLIST_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          queueMicrotask(() => setWatchlist(parsed.filter((x): x is string => typeof x === "string")));
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    if (typeof window !== "undefined" && window.innerWidth >= 1280) {
+      const topHot =
+        [...(data.hotPicks || [])].sort((a, b) => b.score - a.score)[0]?.ticker ??
+        data.stocks[0]?.ticker ??
+        null;
+      if (topHot) {
+        queueMicrotask(() => setSelected((prev) => prev ?? topHot));
+      }
+    }
+  }, [data.hotPicks, data.stocks]);
+
+  const toggleWatchlist = useCallback((ticker: string) => {
+    setWatchlist((prev) => {
+      const exists = prev.includes(ticker);
+      const next = exists ? prev.filter((tkr) => tkr !== ticker) : [ticker, ...prev];
+      try {
+        window.localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      trackEvent("tool_use", {
+        tool_name: "watchlist",
+        action: exists ? `remove_${ticker}` : `add_${ticker}`,
+        source_page: typeof window !== "undefined" ? window.location.pathname || "/" : "/",
+      });
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     fetch("/data/score-history.json")
@@ -313,6 +378,12 @@ export function MondayBullApp({ data }: { data: MarketData }) {
     return m;
   }, [data.stocks]);
 
+  const watchlistSet = useMemo(() => new Set(watchlist), [watchlist]);
+  const watchlistStocks = useMemo(
+    () => watchlist.map((tkr) => byTicker.get(tkr)).filter((s): s is Stock => Boolean(s)),
+    [watchlist, byTicker]
+  );
+
   const view = (s: Stock) => {
     const l = live[s.ticker];
     return l
@@ -350,10 +421,11 @@ export function MondayBullApp({ data }: { data: MarketData }) {
     [data.stocks]
   );
 
-  const topRatedGreen = useMemo(
-    () => data.stocks.filter((s) => s.band === "green").slice(0, 3),
-    [data.stocks]
-  );
+  const visibleSectors = useMemo(() => {
+    const allSecs = data.sectorLeaders || [];
+    if (showAllSectors || filter !== "all" || needle.length > 0) return allSecs;
+    return allSecs.slice(0, 6);
+  }, [data.sectorLeaders, showAllSectors, filter, needle]);
 
   const earnings7dStocks = useMemo(() => {
     const list = (data.earnings7d || [])
@@ -371,7 +443,6 @@ export function MondayBullApp({ data }: { data: MarketData }) {
       if (earningsSort === "iv_hv") {
         return b.ivHvRatio - a.ivHvRatio;
       }
-      // "score"
       if (earningsMode === "er_play") {
         return (
           scoreErPlay(b, locale).score - scoreErPlay(a, locale).score ||
@@ -478,57 +549,24 @@ export function MondayBullApp({ data }: { data: MarketData }) {
         </div>
       </header>
 
-      {/* Hero Intro Bar */}
-      <div className="border-b border-zinc-800/80 bg-zinc-900/50">
-        <div className="mx-auto max-w-[1520px] px-4 py-2 text-xs font-medium text-zinc-300">
-          {copy.heroIntroBar}
-        </div>
-      </div>
-
-      {/* Sticky Top Navigation Tab Bar */}
+      {/* Sticky Top Navigation Tab Bar + Integrated Search */}
       <TopNavBar
         locale={locale}
         hotPickCount={(data.hotPicks || []).length}
+        watchlistCount={watchlistStocks.length}
         earningsCount={(data.earnings7d || []).length}
+        searchQuery={q}
+        onSearchChange={setQ}
         onJumpSection={handleJumpSection}
       />
 
-      <div className="mx-auto max-w-[1520px] px-4 py-4">
-        {/* Global search & score filter bar */}
-        <div className="mb-5 flex flex-wrap items-center gap-2">
-          {filterPills.map((p) => (
-            <button
-              key={p.key}
-              onClick={() => {
-                setFilter(p.key);
-                trackEvent("tool_use", {
-                  tool_name: "score_filter",
-                  action: `filter_${p.key}`,
-                  source_page: typeof window !== "undefined" ? window.location.pathname || "/" : "/",
-                });
-              }}
-              className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                filter === p.key ? "bg-amber-400 text-zinc-950" : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
-              }`}
-            >
-              {p.label}
-            </button>
-          ))}
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder={copy.searchPlaceholder}
-            aria-label="Search"
-            className="ml-auto w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-amber-400 sm:w-64"
-          />
-        </div>
-
+      <div className="mx-auto max-w-[1520px] px-4 py-5">
         {/* Master-Detail Grid */}
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_440px]">
           <div className="min-w-0 space-y-8">
-            {/* HOT PICK: Daily 08:00 ET Pre-Market Focus */}
+            {/* HOT PICK: 2x2 Spacious Grid */}
             {(data.hotPicks || []).length > 0 && (
-              <section id="hot-pick" aria-labelledby="sec-hotpick" className="scroll-mt-16">
+              <section id="hot-pick" aria-labelledby="sec-hotpick" className="scroll-mt-20">
                 <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
                   <div>
                     <h2 id="sec-hotpick" className="text-lg font-bold text-white">
@@ -537,7 +575,7 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                     <p className="text-xs text-zinc-500">{copy.hotPickSub}</p>
                   </div>
                 </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                   {data.hotPicks.map((hp) => {
                     const s = byTicker.get(hp.ticker);
                     if (!s) return null;
@@ -546,70 +584,182 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                     const reasonText = copy[`reason_${hp.reasonKey}` as const];
                     const tagText = copy[`tag_${hp.tagKey}` as const];
                     const deltaStr = `${hp.deltaScore > 0 ? "+" : ""}${hp.deltaScore.toFixed(1)}`;
+                    const deltaColor =
+                      hp.deltaScore > 0
+                        ? "text-emerald-400"
+                        : hp.deltaScore < 0
+                        ? "text-rose-400"
+                        : "text-zinc-500";
                     return (
-                      <button
+                      <div
                         key={hp.ticker}
-                        type="button"
                         onClick={() => selectTicker(s.ticker, "hot_pick")}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            selectTicker(s.ticker, "hot_pick");
+                          }
+                        }}
                         aria-pressed={isSel}
-                        className={`flex cursor-pointer flex-col justify-between rounded-xl border p-3.5 text-left transition-colors ${
+                        className={`flex cursor-pointer flex-col justify-between rounded-xl border p-4 text-left transition-colors ${
                           isSel
                             ? "border-amber-400 bg-zinc-800/90"
                             : "border-zinc-800 bg-zinc-950 hover:border-zinc-700 hover:bg-zinc-900"
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono text-base font-extrabold text-white">{s.ticker}</span>
-                              <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <StarToggle
+                                ticker={s.ticker}
+                                active={watchlistSet.has(s.ticker)}
+                                locale={locale}
+                                onToggle={toggleWatchlist}
+                              />
+                              <span className="font-mono text-lg font-extrabold text-white">{s.ticker}</span>
+                              <span className="rounded bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
                                 {reasonText}
                               </span>
                             </div>
-                            <div className="mt-0.5 truncate text-[11px] text-zinc-500 max-w-[160px]">{s.name}</div>
+                            <div className="mt-1 truncate text-xs text-zinc-400">{s.name}</div>
                           </div>
-                          <div className="text-right font-mono">
-                            <div className="text-sm font-bold text-zinc-100">${v.price.toFixed(2)}</div>
-                            <div className="flex items-center justify-end gap-1">
-                              <LiveTag isLive={v.isLive} locale={locale} />
-                              <span className={`text-[11px] ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                                {fmtPct(v.changePct)}
-                              </span>
+                          <div className="shrink-0 text-right font-mono">
+                            <div className="text-base font-bold text-zinc-100">${v.price.toFixed(2)}</div>
+                            <div className={`text-xs font-semibold ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                              {fmtPct(v.changePct)}
                             </div>
                           </div>
                         </div>
 
-                        <div className="mt-3 flex items-center justify-between border-t border-zinc-800/80 pt-2">
-                          <span className="rounded bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-300 ring-1 ring-zinc-800">
+                        <div className="mt-3.5 flex items-center justify-between border-t border-zinc-800/80 pt-2.5">
+                          <span className="rounded-md bg-zinc-900 px-2.5 py-0.5 text-xs font-medium text-zinc-200 ring-1 ring-zinc-700/80">
                             {tagText}
                           </span>
-                          <div className="flex items-center gap-1.5 font-mono text-xs">
-                            <span className="font-bold text-emerald-300">{hp.score.toFixed(1)}/10</span>
-                            <span className="text-[10px] text-zinc-500">
+                          <div className="flex items-center gap-2 font-mono text-sm">
+                            <span className="font-extrabold text-emerald-300">{hp.score.toFixed(1)}/10</span>
+                            <span className={`text-xs font-semibold ${deltaColor}`}>
                               {copy.deltaLabel} {deltaStr}
                             </span>
                           </div>
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
               </section>
             )}
 
-            {/* SECTION 1: 11 GICS Sector Grid (+ 12th Top-Rated Card) */}
+            {/* MY WATCHLIST */}
+            <section id="watchlist" aria-labelledby="sec-watchlist" className="scroll-mt-20">
+              <div className="mb-2.5 flex items-baseline justify-between gap-2">
+                <div>
+                  <h2 id="sec-watchlist" className="text-base font-bold text-white">
+                    ★ {copy.watchlistTitle}
+                  </h2>
+                  <p className="text-xs text-zinc-500">{copy.watchlistSub}</p>
+                </div>
+                <span className="font-mono text-xs text-zinc-500">
+                  {watchlistStocks.length} {copy.tickersSuffix}
+                </span>
+              </div>
+
+              {watchlistStocks.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950/60 px-4 py-4 text-xs text-zinc-500">
+                  {copy.watchlistEmpty}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {watchlistStocks.map((s) => {
+                    const v = view(s);
+                    const isSel = selected === s.ticker;
+                    const deltaStr = `${s.deltaScore > 0 ? "+" : ""}${s.deltaScore.toFixed(1)}`;
+                    const deltaColor =
+                      s.deltaScore > 0
+                        ? "text-emerald-400"
+                        : s.deltaScore < 0
+                        ? "text-rose-400"
+                        : "text-zinc-500";
+                    return (
+                      <div
+                        key={s.ticker}
+                        onClick={() => selectTicker(s.ticker, "watchlist")}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            selectTicker(s.ticker, "watchlist");
+                          }
+                        }}
+                        className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition-colors ${
+                          isSel ? "border-amber-400 bg-zinc-800/90" : "border-zinc-800 bg-zinc-950 hover:bg-zinc-900"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <StarToggle
+                            ticker={s.ticker}
+                            active
+                            locale={locale}
+                            onToggle={toggleWatchlist}
+                          />
+                          <div className="min-w-0">
+                            <div className="font-mono text-sm font-bold text-white">{s.ticker}</div>
+                            <div className="truncate text-[11px] text-zinc-500">{sectorLabel(s.sectorSlug, s.sector, locale)}</div>
+                          </div>
+                        </div>
+                        <div className="text-right font-mono">
+                          <div className="text-xs font-semibold text-zinc-100">${v.price.toFixed(2)}</div>
+                          <div className={`text-[11px] ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                            {fmtPct(v.changePct)}
+                          </div>
+                        </div>
+                        <div className="text-right font-mono">
+                          <ScorePill stock={s} locale={locale} compact />
+                          <div className={`mt-0.5 text-[10px] font-bold ${deltaColor}`}>Δ {deltaStr}</div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* SECTION 1: GICS Sector Grid (Top 6 by default, expandable to all 11) */}
             <section aria-labelledby="sec-sectors">
-              <div className="mb-3 flex items-baseline justify-between">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 id="sec-sectors" className="text-lg font-bold text-white">
                     {copy.sec1Title}
                   </h2>
                   <p className="text-xs text-zinc-500">{copy.sec1Sub}</p>
                 </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {filterPills.map((p) => (
+                    <button
+                      key={p.key}
+                      onClick={() => {
+                        setFilter(p.key);
+                        trackEvent("tool_use", {
+                          tool_name: "score_filter",
+                          action: `filter_${p.key}`,
+                          source_page: typeof window !== "undefined" ? window.location.pathname || "/" : "/",
+                        });
+                      }}
+                      className={`cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        filter === p.key ? "bg-amber-400 text-zinc-950" : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
-                {(data.sectorLeaders || []).map((grp) => {
+                {visibleSectors.map((grp) => {
                   const sectorStocks = grp.tickers
                     .map((tkr) => byTicker.get(tkr))
                     .filter((s): s is Stock => Boolean(s))
@@ -630,10 +780,17 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                             const v = view(s);
                             const isSel = selected === s.ticker;
                             return (
-                              <button
+                              <div
                                 key={s.ticker}
-                                type="button"
                                 onClick={() => selectTicker(s.ticker, "sector")}
+                                role="button"
+                                tabIndex={0}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                    selectTicker(s.ticker, "sector");
+                                  }
+                                }}
                                 aria-pressed={isSel}
                                 className={`flex w-full cursor-pointer items-center justify-between gap-2 border-l-[3px] px-3 py-2 text-left transition-colors ${
                                   isSel ? "border-amber-400 bg-zinc-800/90" : "border-transparent hover:bg-zinc-900"
@@ -641,6 +798,12 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                               >
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-1.5">
+                                    <StarToggle
+                                      ticker={s.ticker}
+                                      active={watchlistSet.has(s.ticker)}
+                                      locale={locale}
+                                      onToggle={toggleWatchlist}
+                                    />
                                     <span className="whitespace-nowrap font-mono text-sm font-bold text-zinc-100">{s.ticker}</span>
                                     {s.sectorRank && (
                                       <span className="rounded bg-zinc-800 px-1 font-mono text-[10px] text-zinc-400">#{s.sectorRank}</span>
@@ -651,16 +814,13 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                                       </span>
                                     )}
                                   </div>
-                                  <div className="truncate text-[11px] text-zinc-500">{s.name}</div>
+                                  <div className="truncate pl-5 text-[11px] text-zinc-500">{s.name}</div>
                                 </div>
 
                                 <div className="shrink-0 text-right font-mono">
                                   <div className="text-xs font-semibold text-zinc-100">${v.price.toFixed(2)}</div>
-                                  <div className="flex items-center justify-end gap-1.5">
-                                    <LiveTag isLive={v.isLive} locale={locale} />
-                                    <span className={`text-[11px] ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                                      {fmtPct(v.changePct)}
-                                    </span>
+                                  <div className={`text-[11px] ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                                    {fmtPct(v.changePct)}
                                   </div>
                                 </div>
 
@@ -671,7 +831,7 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                                   </div>
                                   <ScorePill stock={s} locale={locale} compact />
                                 </div>
-                              </button>
+                              </div>
                             );
                           })
                         )}
@@ -679,59 +839,31 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                     </div>
                   );
                 })}
-
-                {/* 12th Card: Top-Rated Summary Card */}
-                <div className="overflow-hidden rounded-xl border border-emerald-500/30 bg-zinc-950">
-                  <div className="flex items-center justify-between border-b border-emerald-500/20 bg-emerald-500/10 px-3.5 py-2">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-300">🟢 {copy.topThetaPicks}</h3>
-                    <span className="font-mono text-[10px] text-emerald-400/80">
-                      {counts.green}G · {counts.yellow}Y · {counts.red}R
-                    </span>
-                  </div>
-                  <div className="divide-y divide-zinc-900">
-                    {topRatedGreen.map((s) => {
-                      const v = view(s);
-                      const isSel = selected === s.ticker;
-                      return (
-                        <button
-                          key={s.ticker}
-                          type="button"
-                          onClick={() => selectTicker(s.ticker, "top_picks")}
-                          aria-pressed={isSel}
-                          className={`flex w-full cursor-pointer items-center justify-between gap-2 border-l-[3px] px-3 py-2 text-left transition-colors ${
-                            isSel ? "border-amber-400 bg-zinc-800/90" : "border-transparent hover:bg-zinc-900"
-                          }`}
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="whitespace-nowrap font-mono text-sm font-bold text-zinc-100">{s.ticker}</span>
-                              <span className="whitespace-nowrap rounded bg-zinc-800 px-1.5 text-[10px] text-zinc-400">
-                                {sectorLabel(s.sectorSlug, s.sector, locale)}
-                              </span>
-                            </div>
-                            <div className="truncate text-[11px] text-zinc-500">{s.name}</div>
-                          </div>
-                          <div className="shrink-0 text-right font-mono">
-                            <div className="text-xs font-semibold text-zinc-100">${v.price.toFixed(2)}</div>
-                            <div className={`text-[11px] ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{fmtPct(v.changePct)}</div>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-2">
-                            <div className="text-right font-mono">
-                              <div className="text-[10px] text-zinc-500">{copy.ivLabel}</div>
-                              <div className="text-xs font-semibold text-amber-300">{s.iv.toFixed(0)}%</div>
-                            </div>
-                            <ScorePill stock={s} locale={locale} compact />
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
               </div>
+
+              {filter === "all" && needle.length === 0 && (data.sectorLeaders || []).length > 6 && (
+                <div className="mt-3 text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !showAllSectors;
+                      setShowAllSectors(next);
+                      trackEvent("tool_use", {
+                        tool_name: "sector_grid_toggle",
+                        action: next ? "expand_all_11" : "collapse_top_6",
+                        source_page: "/",
+                      });
+                    }}
+                    className="cursor-pointer rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-1.5 text-xs font-semibold text-zinc-300 hover:border-zinc-700 hover:text-white"
+                  >
+                    {showAllSectors ? copy.collapseSectors : copy.showAllSectors}
+                  </button>
+                </div>
+              )}
             </section>
 
             {/* SECTION 2: Next 7-Day Earnings Radar */}
-            <section id="upcoming-earnings" aria-labelledby="sec-earnings" className="scroll-mt-16">
+            <section id="upcoming-earnings" aria-labelledby="sec-earnings" className="scroll-mt-20">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 id="sec-earnings" className="text-lg font-bold text-white">
@@ -830,19 +962,22 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                             >
                               <td className={`border-l-[3px] px-3 py-2 ${isSel ? "border-amber-400" : "border-transparent"}`}>
                                 <div className="flex items-center gap-1.5">
+                                  <StarToggle
+                                    ticker={s.ticker}
+                                    active={watchlistSet.has(s.ticker)}
+                                    locale={locale}
+                                    onToggle={toggleWatchlist}
+                                  />
                                   <span className="whitespace-nowrap font-mono font-bold text-zinc-100">{s.ticker}</span>
                                   <span className="whitespace-nowrap rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
                                     {sectorLabel(s.sectorSlug, s.sector, locale)}
                                   </span>
                                 </div>
-                                <div className="truncate text-[11px] text-zinc-500 max-w-[200px]">{s.name}</div>
+                                <div className="truncate pl-5 text-[11px] text-zinc-500 max-w-[200px]">{s.name}</div>
                               </td>
                               <td className="px-2 py-2 text-right font-mono whitespace-nowrap">
                                 <div className="font-semibold text-zinc-100">${v.price.toFixed(2)}</div>
-                                <div className="flex items-center justify-end gap-1.5">
-                                  <LiveTag isLive={v.isLive} locale={locale} />
-                                  <span className={`text-xs ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{fmtPct(v.changePct)}</span>
-                                </div>
+                                <div className={`text-xs ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{fmtPct(v.changePct)}</div>
                               </td>
                               <td className="px-2 py-2">
                                 <EarningsBadge stock={s} locale={locale} showImplied />
@@ -919,19 +1054,22 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                             >
                               <td className={`border-l-[3px] px-3 py-2 ${isSel ? "border-amber-400" : "border-transparent"}`}>
                                 <div className="flex items-center gap-1.5">
+                                  <StarToggle
+                                    ticker={s.ticker}
+                                    active={watchlistSet.has(s.ticker)}
+                                    locale={locale}
+                                    onToggle={toggleWatchlist}
+                                  />
                                   <span className="whitespace-nowrap font-mono font-bold text-zinc-100">{s.ticker}</span>
                                   <span className="whitespace-nowrap rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
                                     {sectorLabel(s.sectorSlug, s.sector, locale)}
                                   </span>
                                 </div>
-                                <div className="truncate text-[11px] text-zinc-500 max-w-[200px]">{s.name}</div>
+                                <div className="truncate pl-5 text-[11px] text-zinc-500 max-w-[200px]">{s.name}</div>
                               </td>
                               <td className="px-2 py-2 text-right font-mono whitespace-nowrap">
                                 <div className="font-semibold text-zinc-100">${v.price.toFixed(2)}</div>
-                                <div className="flex items-center justify-end gap-1.5">
-                                  <LiveTag isLive={v.isLive} locale={locale} />
-                                  <span className={`text-[11px] ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{fmtPct(v.changePct)}</span>
-                                </div>
+                                <div className={`text-[11px] ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{fmtPct(v.changePct)}</div>
                               </td>
                               <td className="px-2 py-2 text-right font-mono whitespace-nowrap">
                                 <span
@@ -968,11 +1106,13 @@ export function MondayBullApp({ data }: { data: MarketData }) {
               quote={live[sel.ticker]}
               liveAsOf={liveAsOf}
               historyPoints={scoreHistory[sel.ticker] ?? []}
+              isWatchlisted={watchlistSet.has(sel.ticker)}
+              onToggleWatchlist={toggleWatchlist}
               locale={locale}
               onClose={() => setSelected(null)}
             />
           ) : (
-            <aside className="hidden rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500 xl:sticky xl:top-14 xl:block xl:self-start">
+            <aside className="hidden rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500 xl:sticky xl:top-20 xl:block xl:self-start">
               <div className="mb-2 text-4xl">👈</div>
               {copy.detailEmptyPrompt}
             </aside>
@@ -988,6 +1128,8 @@ function DetailPanel({
   quote,
   liveAsOf,
   historyPoints,
+  isWatchlisted,
+  onToggleWatchlist,
   locale,
   onClose,
 }: {
@@ -995,6 +1137,8 @@ function DetailPanel({
   quote?: LiveQuote;
   liveAsOf: number | null;
   historyPoints: ScoreHistoryPoint[];
+  isWatchlisted: boolean;
+  onToggleWatchlist: (ticker: string) => void;
   locale: Locale;
   onClose: () => void;
 }) {
@@ -1020,10 +1164,16 @@ function DetailPanel({
   const maxV = Math.max(s.iv, s.hv) * 1.15;
 
   return (
-    <aside className="fixed inset-0 z-40 overflow-y-auto bg-zinc-950 p-4 pb-8 xl:sticky xl:top-14 xl:z-10 xl:max-h-[calc(100vh-4.5rem)] xl:self-start xl:rounded-xl xl:border xl:border-zinc-800">
+    <aside className="fixed inset-0 z-40 overflow-y-auto bg-zinc-950 p-4 pb-8 xl:sticky xl:top-20 xl:z-10 xl:max-h-[calc(100vh-5.5rem)] xl:self-start xl:rounded-xl xl:border xl:border-zinc-800">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="flex items-baseline gap-2">
+          <div className="flex items-center gap-2">
+            <StarToggle
+              ticker={s.ticker}
+              active={isWatchlisted}
+              locale={locale}
+              onToggle={onToggleWatchlist}
+            />
             <h2 className="font-mono text-2xl font-extrabold text-white">{s.ticker}</h2>
             <span className="text-sm text-zinc-400">{s.name}</span>
           </div>
@@ -1129,11 +1279,11 @@ function DetailPanel({
         </div>
       </div>
 
-      <div id="score-history" className="mt-3 scroll-mt-16">
+      <div id="score-history" className="mt-3 scroll-mt-20">
         <ScoreHistoryChart points={historyPoints} locale={locale} />
       </div>
 
-      <div id="estimator" className="mt-3 pb-8 scroll-mt-16">
+      <div id="estimator" className="mt-3 pb-8 scroll-mt-20">
         <Estimator key={s.ticker} stock={s} price={price} />
       </div>
     </aside>
