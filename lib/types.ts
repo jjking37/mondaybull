@@ -37,6 +37,7 @@ export interface Stock {
   avgEarningsMovePct: number | null; // mean |earnings-day gap| over recent quarters
   earningsMoveSamples: number;
   score: number;
+  deltaScore: number;
   band: Band;
   breakdown: BreakdownItem[];
   daily: { t: number[]; c: number[] };
@@ -49,6 +50,21 @@ export interface SectorLeaderGroup {
   tickers: string[];
 }
 
+export interface HotPickItem {
+  ticker: string;
+  reasonKey: "earnings_catalyst" | "vol_spike" | "iv_hv_skew" | "momentum_mover";
+  tagKey: "ai_memory" | "zero_dte" | "iv_crush" | "sector_rotation";
+  score: number;
+  deltaScore: number;
+}
+
+export interface ScoreHistoryPoint {
+  d: string; // YYYY-MM-DD (ET)
+  dodge: number;
+  er: number;
+  ev?: "ER";
+}
+
 export interface MarketData {
   generatedAt: string;
   generatedAtEt: string;
@@ -58,6 +74,7 @@ export interface MarketData {
   sectorLeaders: SectorLeaderGroup[];
   earnings7d: string[];
   largeCapMovers: string[];
+  hotPicks: HotPickItem[];
   stocks: Stock[];
 }
 

@@ -11,9 +11,10 @@ import {
 } from "@/lib/erPlay";
 import { sectorLabel, t, type Locale } from "@/lib/i18n";
 import { useLanguage } from "./LanguageProvider";
-import type { Band, LiveQuote, LiveSeries, MarketData, Stock } from "@/lib/types";
+import type { Band, LiveQuote, LiveSeries, MarketData, ScoreHistoryPoint, Stock } from "@/lib/types";
 import { fetchLiveQuotes, fetchLiveSeries } from "@/lib/live";
 import { PriceChart } from "./PriceChart";
+import { ScoreHistoryChart } from "./ScoreHistoryChart";
 import { Estimator } from "./Estimator";
 
 type ScoreFilter = "all" | "green" | "yellow" | "red";
@@ -37,12 +38,12 @@ function ScorePill({ stock, locale, big = false, compact = false }: { stock: Sto
         }`}
       >
         <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
-        {stock.score}
+        {stock.score.toFixed(1)}
         {!compact && <span className="text-[10px] font-medium opacity-60">/10</span>}
       </span>
       <span className="pointer-events-none invisible absolute right-0 top-full z-30 mt-2 w-72 rounded-lg border border-zinc-700 bg-zinc-900 p-3 text-left text-xs opacity-0 shadow-2xl transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
         <span className={`mb-1.5 block font-bold ${s.text}`}>
-          {label} · {stock.score}/10
+          {label} · {stock.score.toFixed(1)}/10
         </span>
         {stock.breakdown.map((b) => (
           <span key={b.key} className="mb-1.5 block">
@@ -68,13 +69,13 @@ function ErPlayPill({ er }: { er: ErPlayResult }) {
         tabIndex={0}
         className={`inline-flex cursor-help items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 font-mono text-xs font-bold ring-1 ${er.strategy.pillClass}`}
       >
-        <span>{er.score}/10</span>
+        <span>{er.score.toFixed(1)}/10</span>
         <span className="opacity-50">·</span>
         <span className="font-sans text-[11px]">{er.strategy.shortLabel}</span>
       </span>
       <span className="pointer-events-none invisible absolute right-0 top-full z-30 mt-2 w-72 rounded-lg border border-zinc-700 bg-zinc-900 p-3 text-left text-xs opacity-0 shadow-2xl transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
         <span className={`mb-1.5 block font-bold ${er.strategy.scoreColor}`}>
-          {er.strategy.fullLabel} · {er.score}/10
+          {er.strategy.fullLabel} · {er.score.toFixed(1)}/10
         </span>
         {er.breakdown.map((b) => (
           <span key={b.key} className="mb-1.5 block">
@@ -234,6 +235,16 @@ export function MondayBullApp({ data }: { data: MarketData }) {
   const [live, setLive] = useState<Record<string, LiveQuote>>({});
   const [liveAsOf, setLiveAsOf] = useState<number | null>(null);
   const [liveState, setLiveState] = useState<"loading" | "live" | "snapshot">("loading");
+  const [scoreHistory, setScoreHistory] = useState<Record<string, ScoreHistoryPoint[]>>({});
+
+  useEffect(() => {
+    fetch("/data/score-history.json")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j && typeof j === "object") setScoreHistory(j);
+      })
+      .catch(() => {});
+  }, []);
 
   const selectTicker = (ticker: string, section: string) => {
     setSelected(ticker);
@@ -485,6 +496,77 @@ export function MondayBullApp({ data }: { data: MarketData }) {
         {/* Master-Detail Grid */}
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_440px]">
           <div className="min-w-0 space-y-8">
+            {/* HOT PICK: Daily 08:00 ET Pre-Market Focus */}
+            {(data.hotPicks || []).length > 0 && (
+              <section aria-labelledby="sec-hotpick">
+                <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                  <div>
+                    <h2 id="sec-hotpick" className="text-lg font-bold text-white">
+                      🔥 {copy.hotPickTitle}
+                    </h2>
+                    <p className="text-xs text-zinc-500">{copy.hotPickSub}</p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {data.hotPicks.map((hp) => {
+                    const s = byTicker.get(hp.ticker);
+                    if (!s) return null;
+                    const v = view(s);
+                    const isSel = selected === s.ticker;
+                    const reasonText = copy[`reason_${hp.reasonKey}` as const];
+                    const tagText = copy[`tag_${hp.tagKey}` as const];
+                    const deltaStr = `${hp.deltaScore > 0 ? "+" : ""}${hp.deltaScore.toFixed(1)}`;
+                    return (
+                      <button
+                        key={hp.ticker}
+                        type="button"
+                        onClick={() => selectTicker(s.ticker, "hot_pick")}
+                        aria-pressed={isSel}
+                        className={`flex cursor-pointer flex-col justify-between rounded-xl border p-3.5 text-left transition-colors ${
+                          isSel
+                            ? "border-amber-400 bg-zinc-800/90"
+                            : "border-zinc-800 bg-zinc-950 hover:border-zinc-700 hover:bg-zinc-900"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono text-base font-extrabold text-white">{s.ticker}</span>
+                              <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                                {reasonText}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 truncate text-[11px] text-zinc-500 max-w-[160px]">{s.name}</div>
+                          </div>
+                          <div className="text-right font-mono">
+                            <div className="text-sm font-bold text-zinc-100">${v.price.toFixed(2)}</div>
+                            <div className="flex items-center justify-end gap-1">
+                              <LiveTag isLive={v.isLive} locale={locale} />
+                              <span className={`text-[11px] ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                                {fmtPct(v.changePct)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-3 flex items-center justify-between border-t border-zinc-800/80 pt-2">
+                          <span className="rounded bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-300 ring-1 ring-zinc-800">
+                            {tagText}
+                          </span>
+                          <div className="flex items-center gap-1.5 font-mono text-xs">
+                            <span className="font-bold text-emerald-300">{hp.score.toFixed(1)}/10</span>
+                            <span className="text-[10px] text-zinc-500">
+                              {copy.deltaLabel} {deltaStr}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             {/* SECTION 1: 11 GICS Sector Grid (+ 12th Top-Rated Card) */}
             <section aria-labelledby="sec-sectors">
               <div className="mb-3 flex items-baseline justify-between">
@@ -851,7 +933,14 @@ export function MondayBullApp({ data }: { data: MarketData }) {
 
           {/* Sticky Right-Hand Detail & Calculator Panel */}
           {sel ? (
-            <DetailPanel stock={sel} quote={live[sel.ticker]} liveAsOf={liveAsOf} locale={locale} onClose={() => setSelected(null)} />
+            <DetailPanel
+              stock={sel}
+              quote={live[sel.ticker]}
+              liveAsOf={liveAsOf}
+              historyPoints={scoreHistory[sel.ticker] ?? []}
+              locale={locale}
+              onClose={() => setSelected(null)}
+            />
           ) : (
             <aside className="hidden rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500 xl:sticky xl:top-3 xl:block xl:self-start">
               <div className="mb-2 text-4xl">👈</div>
@@ -868,12 +957,14 @@ function DetailPanel({
   stock: s,
   quote,
   liveAsOf,
+  historyPoints,
   locale,
   onClose,
 }: {
   stock: Stock;
   quote?: LiveQuote;
   liveAsOf: number | null;
+  historyPoints: ScoreHistoryPoint[];
   locale: Locale;
   onClose: () => void;
 }) {
@@ -970,7 +1061,7 @@ function DetailPanel({
 
       <section className="mt-3 rounded-xl border border-zinc-800 bg-zinc-900/50 p-3">
         <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-zinc-400">
-          {copy.whyScorePrefix} {s.score}/10?
+          {copy.whyScorePrefix} {s.score.toFixed(1)}/10?
         </h3>
         {s.breakdown.map((b) => (
           <div key={b.key} className="mb-2 last:mb-0">
@@ -1006,6 +1097,10 @@ function DetailPanel({
         <div className="relative h-1.5 rounded-full bg-zinc-800">
           <div className="absolute top-1/2 h-3 w-1 -translate-y-1/2 rounded bg-amber-400" style={{ left: `${Math.max(0, Math.min(100, rangePos))}%` }} />
         </div>
+      </div>
+
+      <div className="mt-3">
+        <ScoreHistoryChart points={historyPoints} locale={locale} />
       </div>
 
       <div className="mt-3 pb-8">

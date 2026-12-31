@@ -13,7 +13,18 @@ export const metadata: Metadata = {
   },
   title: "MondayBull — S&P 500 Sector Leaders & 14-Day Earnings Radar",
   description:
-    "Disciplined Theta, Zero Landmines. S&P 500 sector leaders and upcoming 14-day earnings with IV vs HV, a 0–10 trade suitability score, live quotes and a CSP / covered call premium estimator.",
+    "Disciplined Theta, Zero Landmines. S&P 500 sector leaders, Earnings Implied Move vs. IV Crush, 0DTE Credit Spreads, AI & Memory, and Sector Rotation ratings updated every trading day at 8:00 AM EST.",
+  keywords: [
+    "MondayBull",
+    "S&P 500 options",
+    "Earnings Implied Move",
+    "IV Crush",
+    "0DTE Credit Spreads",
+    "AI & Memory stocks",
+    "Sector Rotation",
+    "Cash-Secured Put",
+    "Covered Call",
+  ],
   icons: {
     icon: "/favicon.ico",
     apple: "/apple-touch-icon.png",

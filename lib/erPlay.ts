@@ -15,6 +15,8 @@ export interface ErPlayResult {
   breakdown: BreakdownItem[];
 }
 
+const roundHalf = (n: number) => Math.round(Math.max(0, Math.min(10, n)) * 2) / 2;
+
 export function formatEarningsTiming(raw: string | null): "BMO" | "AMC" | "TBD" {
   if (!raw) return "TBD";
   const lower = raw.toLowerCase();
@@ -29,10 +31,11 @@ export function estimateImpliedMovePct(ivPct: number): number {
 }
 
 /**
- * ER Play (0–10) earnings-trading score, independent of the Dodge-Risk score:
- * - Historical Elasticity (Avg Move): 0–4 pts (>=8% -> 4, >=5% -> 3, >=3% -> 2, <3% -> 1)
- * - Volatility Mismatch (IV / HV30):  0–4 pts (>=1.25 or <=0.85 -> 4, 1.12..1.25 or 0.85..0.92 -> 2, else 1)
- * - Countdown Urgency:                0–2 pts (0–1d -> 2, 2–3d -> 1, 4–7d -> 0)
+ * ER Play (0.0–10.0, 0.5-step) earnings-trading score:
+ * - Historical Elasticity (Avg Move): 0.0–4.0 pts
+ * - Volatility Mismatch (IV / HV30):  0.0–4.0 pts
+ * - Countdown Urgency:                0.0–2.0 pts
+ * - Liquidity / Spread Modifier:     -0.5..+0.5 pts
  */
 export function scoreErPlay(stock: Stock, locale: Locale = "en"): ErPlayResult {
   const avgMove = stock.avgEarningsMovePct;
@@ -40,19 +43,54 @@ export function scoreErPlay(stock: Stock, locale: Locale = "en"): ErPlayResult {
   const dte = stock.daysToEarnings;
 
   const movePts =
-    avgMove === null ? 1 : avgMove >= 8 ? 4 : avgMove >= 5 ? 3 : avgMove >= 3 ? 2 : 1;
+    avgMove === null
+      ? 1.0
+      : avgMove >= 8.0
+      ? 4.0
+      : avgMove >= 6.5
+      ? 3.5
+      : avgMove >= 5.0
+      ? 3.0
+      : avgMove >= 4.0
+      ? 2.5
+      : avgMove >= 3.0
+      ? 2.0
+      : avgMove >= 2.0
+      ? 1.5
+      : 1.0;
 
   const volPts =
-    ratio >= 1.25 || ratio <= 0.85
-      ? 4
-      : ratio >= 1.12 || ratio <= 0.92
-      ? 2
-      : 1;
+    ratio >= 1.4 || ratio <= 0.7
+      ? 4.0
+      : ratio >= 1.25 || ratio <= 0.85
+      ? 3.5
+      : ratio >= 1.15 || ratio <= 0.9
+      ? 2.5
+      : ratio >= 1.08 || ratio <= 0.94
+      ? 1.5
+      : 1.0;
 
   const urgencyPts =
-    dte !== null && dte <= 1 ? 2 : dte !== null && dte <= 3 ? 1 : 0;
+    dte === null
+      ? 0.0
+      : dte === 0
+      ? 2.0
+      : dte === 1
+      ? 1.5
+      : dte === 2
+      ? 1.0
+      : dte === 3
+      ? 0.5
+      : 0.0;
 
-  const score = Math.max(0, Math.min(10, movePts + volPts + urgencyPts));
+  const liqPts =
+    stock.ivSource === "proxy"
+      ? -0.5
+      : stock.marketCap != null && stock.marketCap >= 50e9
+      ? 0.5
+      : 0.0;
+
+  const score = roundHalf(movePts + volPts + urgencyPts + liqPts);
 
   let strategy: ErPlayResult["strategy"];
   if (ratio >= 1.25) {
@@ -93,8 +131,8 @@ export function scoreErPlay(stock: Stock, locale: Locale = "en"): ErPlayResult {
             ? `历史财报日平均振幅 ±${avgMove.toFixed(1)}%`
             : `Historical Avg ±${avgMove.toFixed(1)}% move`
           : locale === "zh"
-          ? "暂无历史财报振幅数据（默认 1 分）"
-          : "No historical earnings move data (default 1 pt)",
+          ? "暂无历史财报振幅数据（默认 1.0 分）"
+          : "No historical earnings move data (default 1.0 pt)",
     },
     {
       key: "iv_hv_mismatch",
@@ -135,6 +173,24 @@ export function scoreErPlay(stock: Stock, locale: Locale = "en"): ErPlayResult {
           : locale === "zh"
           ? `${dte}天后发布财报 — 4–7天窗口`
           : `Earnings in ${dte}d — 4–7 days out`,
+    },
+    {
+      key: "liquidity",
+      label: locale === "zh" ? "流动性 / 价差修正" : "Liquidity / Spread",
+      points: liqPts,
+      max: 0.5,
+      note:
+        stock.ivSource === "proxy"
+          ? locale === "zh"
+            ? "使用 IV 代理估算（−0.5）"
+            : "Proxy IV used (−0.5)"
+          : liqPts > 0
+          ? locale === "zh"
+            ? "大盘高流动性期权链（≥$50B，+0.5）"
+            : "Liquid large-cap options chain (≥$50B, +0.5)"
+          : locale === "zh"
+          ? "标准期权链（0.0）"
+          : "Standard options chain (0.0)",
     },
   ];
 

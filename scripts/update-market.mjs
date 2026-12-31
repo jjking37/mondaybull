@@ -15,10 +15,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { scoreStock } from "../lib/scoring.mjs";
+import { roundHalf, scoreStock } from "../lib/scoring.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.join(ROOT, "data", "market.json");
+const HISTORY_OUT = path.join(ROOT, "public", "data", "score-history.json");
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const EARNINGS_WINDOW_DAYS = 14;
@@ -379,7 +380,7 @@ async function main() {
       const tech = {
         price, sma50: sma(closes, 50), sma200: sma(closes, 200), rsi: rsi14(closes),
       };
-      const score = scoreStock({ iv, hv, daysToEarnings, ...tech });
+      const score = scoreStock({ iv, hv, daysToEarnings, ivSource, marketCap: u.marketCap, ...tech });
       stocks.push({
         ticker: u.ticker, name: u.name, sector: u.sector, sectorSlug: u.sectorSlug, sectorRank: u.sectorRank,
         marketCap: u.marketCap,
@@ -392,7 +393,7 @@ async function main() {
         earningsDate: u.earningsDate && daysToEarnings !== null ? u.earningsDate : null,
         earningsTime: u.earningsTime, daysToEarnings,
         avgEarningsMovePct: round(em.avg, 1), earningsMoveSamples: em.n,
-        score: score.score, band: score.band, breakdown: score.breakdown,
+        score: score.score, deltaScore: 0, band: score.band, breakdown: score.breakdown,
         daily: { t: daily.t.slice(-63), c: daily.c.slice(-63).map((x) => round(x)) },
         intraday: intra ? { t: intra.t, c: intra.c.map((x) => round(x)) } : null,
       });
@@ -419,6 +420,86 @@ async function main() {
 
   stocks.sort((a, b) => b.score - a.score || a.ticker.localeCompare(b.ticker));
 
+  // Compute 0.5-step ER Play score & update 60-day score history
+  const erPlayScoreFor = (s) => {
+    const avg = s.avgEarningsMovePct;
+    const ratio = s.hv > 0 ? s.iv / s.hv : s.ivHvRatio || 1;
+    const dte = s.daysToEarnings;
+    const movePts = avg === null ? 1.0 : avg >= 8.0 ? 4.0 : avg >= 6.5 ? 3.5 : avg >= 5.0 ? 3.0 : avg >= 4.0 ? 2.5 : avg >= 3.0 ? 2.0 : avg >= 2.0 ? 1.5 : 1.0;
+    const volPts = ratio >= 1.4 || ratio <= 0.7 ? 4.0 : ratio >= 1.25 || ratio <= 0.85 ? 3.5 : ratio >= 1.15 || ratio <= 0.9 ? 2.5 : ratio >= 1.08 || ratio <= 0.94 ? 1.5 : 1.0;
+    const urgPts = dte === null ? 0.0 : dte === 0 ? 2.0 : dte === 1 ? 1.5 : dte === 2 ? 1.0 : dte === 3 ? 0.5 : 0.0;
+    const liqPts = s.ivSource === "proxy" ? -0.5 : s.marketCap != null && s.marketCap >= 50e9 ? 0.5 : 0.0;
+    return roundHalf(movePts + volPts + urgPts + liqPts);
+  };
+
+  let history = {};
+  if (fs.existsSync(HISTORY_OUT)) {
+    try { history = JSON.parse(fs.readFileSync(HISTORY_OUT, "utf8")) || {}; } catch { history = {}; }
+  }
+  for (const s of stocks) {
+    const arr = Array.isArray(history[s.ticker]) ? history[s.ticker] : [];
+    const prior = [...arr].reverse().find((pt) => pt.d < todayStr);
+    s.deltaScore = prior ? roundHalf(s.score - prior.dodge) : 0;
+    const erScore = erPlayScoreFor(s);
+    const point = { d: todayStr, dodge: s.score, er: erScore, ...(s.daysToEarnings === 0 ? { ev: "ER" } : {}) };
+    const idx = arr.findIndex((pt) => pt.d === todayStr);
+    if (idx >= 0) arr[idx] = point; else arr.push(point);
+    history[s.ticker] = arr.slice(-60);
+  }
+  fs.mkdirSync(path.dirname(HISTORY_OUT), { recursive: true });
+  fs.writeFileSync(HISTORY_OUT, JSON.stringify(history) + "\n");
+
+  // Deterministic Hot Picks (5 cards, decoupled from 7d earnings list)
+  const AI_MEMORY = new Set(["NVDA", "AVGO", "MU", "AMD", "MSFT", "AMAT", "TSM", "ORCL"]);
+  const ZERO_DTE = new Set(["SPY", "QQQ", "NVDA", "TSLA", "AAPL", "META", "AMZN", "MSFT"]);
+  const tagFor = (s, reasonKey) => {
+    if (AI_MEMORY.has(s.ticker)) return "ai_memory";
+    if (reasonKey === "earnings_catalyst" || s.ivHvRatio >= 1.25) return "iv_crush";
+    if (ZERO_DTE.has(s.ticker)) return "zero_dte";
+    return "sector_rotation";
+  };
+  const hotPicks = [];
+  const usedHot = new Set();
+  const addHot = (s, reasonKey, customScore = null) => {
+    if (!s || usedHot.has(s.ticker) || hotPicks.length >= 5) return;
+    usedHot.add(s.ticker);
+    hotPicks.push({
+      ticker: s.ticker,
+      reasonKey,
+      tagKey: tagFor(s, reasonKey),
+      score: customScore ?? s.score,
+      deltaScore: s.deltaScore,
+    });
+  };
+
+  // 1. Highest ER Play catalyst (0–7d)
+  const topEr = [...stocks]
+    .filter((s) => s.daysToEarnings !== null && s.daysToEarnings <= 7)
+    .sort((a, b) => erPlayScoreFor(b) - erPlayScoreFor(a))[0];
+  if (topEr) addHot(topEr, "earnings_catalyst", erPlayScoreFor(topEr));
+
+  // 2. Highest IV/HV Skew outside 14d earnings
+  const topSkew = [...stocks]
+    .filter((s) => s.daysToEarnings === null || s.daysToEarnings > 14)
+    .sort((a, b) => b.ivHvRatio - a.ivHvRatio)[0];
+  addHot(topSkew, "iv_hv_skew");
+
+  // 3. Highest IV Vol Spike among mega-caps (>= $100B)
+  const topVol = [...stocks]
+    .filter((s) => (s.marketCap ?? 0) >= 100e9)
+    .sort((a, b) => b.iv - a.iv)[0];
+  addHot(topVol, "vol_spike");
+
+  // 4. Biggest Large-Cap Momentum Mover
+  const topMover = [...stocks]
+    .filter((s) => (s.marketCap ?? 0) >= 50e9)
+    .sort((a, b) => Math.abs(b.prevDayChangePct) - Math.abs(a.prevDayChangePct))[0];
+  addHot(topMover, "momentum_mover");
+
+  // 5. Top Dodge-Risk Theta Pick
+  const topTheta = stocks.find((s) => !usedHot.has(s.ticker) && s.band === "green");
+  addHot(topTheta, "iv_hv_skew");
+
   const earnings7d = stocks
     .filter((s) => s.daysToEarnings !== null && s.daysToEarnings >= 0 && s.daysToEarnings <= 7)
     .sort((a, b) => a.daysToEarnings - b.daysToEarnings || (b.marketCap ?? 0) - (a.marketCap ?? 0))
@@ -442,6 +523,7 @@ async function main() {
     sectorLeaders,
     earnings7d,
     largeCapMovers,
+    hotPicks,
     stocks,
   };
 
