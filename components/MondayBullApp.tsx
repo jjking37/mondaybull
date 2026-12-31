@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import { trackEvent } from "@/lib/analytics";
+import { scoreErPlay, type ErPlayResult } from "@/lib/erPlay";
 import type { Band, LiveQuote, LiveSeries, MarketData, Stock } from "@/lib/types";
 import { fetchLiveQuotes, fetchLiveSeries } from "@/lib/live";
 import { PriceChart } from "./PriceChart";
@@ -41,6 +42,37 @@ function ScorePill({ stock, big = false, compact = false }: { stock: Stock; big?
               <span className={`font-mono ${b.points < 0 ? "text-rose-400" : ""}`}>
                 {b.points > 0 ? "+" : ""}
                 {b.points}/{b.max}
+              </span>
+            </span>
+            <span className="block text-zinc-400">{b.note}</span>
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
+function ErPlayPill({ er }: { er: ErPlayResult }) {
+  return (
+    <span className="group relative inline-block">
+      <span
+        tabIndex={0}
+        className={`inline-flex cursor-help items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 font-mono text-xs font-bold ring-1 ${er.strategy.pillClass}`}
+      >
+        <span>{er.score}/10</span>
+        <span className="opacity-50">·</span>
+        <span className="font-sans text-[11px]">{er.strategy.shortLabel}</span>
+      </span>
+      <span className="pointer-events-none invisible absolute right-0 top-full z-30 mt-2 w-72 rounded-lg border border-zinc-700 bg-zinc-900 p-3 text-left text-xs opacity-0 shadow-2xl transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
+        <span className={`mb-1.5 block font-bold ${er.strategy.scoreColor}`}>
+          {er.strategy.fullLabel} · {er.score}/10
+        </span>
+        {er.breakdown.map((b) => (
+          <span key={b.key} className="mb-1.5 block">
+            <span className="flex justify-between font-semibold text-zinc-200">
+              <span>{b.label}</span>
+              <span className="font-mono">
+                +{b.points}/{b.max}
               </span>
             </span>
             <span className="block text-zinc-400">{b.note}</span>
@@ -147,6 +179,7 @@ const fmtPct = (n: number, d = 2) => `${n >= 0 ? "+" : ""}${n.toFixed(d)}%`;
 
 export function MondayBullApp({ data }: { data: MarketData }) {
   const [filter, setFilter] = useState<ScoreFilter>("all");
+  const [earningsMode, setEarningsMode] = useState<"er_play" | "dodge_risk">("er_play");
   const [q, setQ] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [live, setLive] = useState<Record<string, LiveQuote>>({});
@@ -239,14 +272,20 @@ export function MondayBullApp({ data }: { data: MarketData }) {
     [data.stocks]
   );
 
-  const earnings7dStocks = useMemo(
-    () =>
-      (data.earnings7d || [])
-        .map((t) => byTicker.get(t))
-        .filter((s): s is Stock => Boolean(s))
-        .filter(matches),
-    [data.earnings7d, byTicker, matches]
-  );
+  const earnings7dStocks = useMemo(() => {
+    const list = (data.earnings7d || [])
+      .map((t) => byTicker.get(t))
+      .filter((s): s is Stock => Boolean(s))
+      .filter(matches);
+    if (earningsMode === "er_play") {
+      return [...list].sort(
+        (a, b) =>
+          scoreErPlay(b).score - scoreErPlay(a).score ||
+          (a.daysToEarnings ?? 99) - (b.daysToEarnings ?? 99)
+      );
+    }
+    return list;
+  }, [data.earnings7d, byTicker, matches, earningsMode]);
 
   const moverStocks = useMemo(
     () =>
@@ -497,16 +536,44 @@ export function MondayBullApp({ data }: { data: MarketData }) {
 
             {/* SECTION 2: Next 7-Day Earnings Radar */}
             <section aria-labelledby="sec-earnings">
-              <div className="mb-3 flex items-baseline justify-between">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 id="sec-earnings" className="text-lg font-bold text-white">
                     2. Upcoming Earnings (Next 7 Days)
                   </h2>
                   <p className="text-xs text-zinc-500">
-                    S&amp;P 500 constituents reporting within 7 calendar days · sorted soonest first · dodge binary gap risk
+                    S&amp;P 500 constituents reporting within 7 calendar days · ranked by earnings volatility edge
                   </p>
                 </div>
-                <span className="font-mono text-xs text-zinc-500">{earnings7dStocks.length} tickers</span>
+                <div className="flex items-center gap-3">
+                  <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-900 p-0.5 text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEarningsMode("er_play");
+                        trackEvent("tool_use", { tool_name: "earnings_mode_toggle", action: "er_play", source_page: "/" });
+                      }}
+                      className={`cursor-pointer rounded-md px-2.5 py-1 transition-colors ${
+                        earningsMode === "er_play" ? "bg-amber-400 text-zinc-950" : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      ER Play (博弈模式)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEarningsMode("dodge_risk");
+                        trackEvent("tool_use", { tool_name: "earnings_mode_toggle", action: "dodge_risk", source_page: "/" });
+                      }}
+                      className={`cursor-pointer rounded-md px-2.5 py-1 transition-colors ${
+                        earningsMode === "dodge_risk" ? "bg-zinc-700 text-white" : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      Dodge Risk (避险模式)
+                    </button>
+                  </div>
+                  <span className="font-mono text-xs text-zinc-500">{earnings7dStocks.length} tickers</span>
+                </div>
               </div>
 
               <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
@@ -559,7 +626,11 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                                 <span className="text-sky-300">{s.hv.toFixed(0)}%</span>
                               </td>
                               <td className="px-3 py-2 text-right">
-                                <ScorePill stock={s} />
+                                {earningsMode === "er_play" ? (
+                                  <ErPlayPill er={scoreErPlay(s)} />
+                                ) : (
+                                  <ScorePill stock={s} />
+                                )}
                               </td>
                             </tr>
                           );
@@ -642,7 +713,11 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                                 {s.ivHvSpread.toFixed(1)} pts
                               </td>
                               <td className="px-3 py-2 text-right">
-                                <ScorePill stock={s} />
+                                {earningsMode === "er_play" ? (
+                                  <ErPlayPill er={scoreErPlay(s)} />
+                                ) : (
+                                  <ScorePill stock={s} />
+                                )}
                               </td>
                             </tr>
                           );
