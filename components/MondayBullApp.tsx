@@ -24,10 +24,35 @@ type EarningsSort = "score" | "soonest" | "avg_move" | "iv_hv";
 const WATCHLIST_KEY = "mondaybull_watchlist";
 
 const BAND_STYLE: Record<Band, { pill: string; dot: string; labelEn: string; labelZh: string; text: string }> = {
-  green: { pill: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/40", dot: "bg-emerald-400", labelEn: "Suitable to Trade", labelZh: "适合交易", text: "text-emerald-400" },
-  yellow: { pill: "bg-amber-400/15 text-amber-300 ring-amber-400/40", dot: "bg-amber-400", labelEn: "Uncertain", labelZh: "信号中性", text: "text-amber-300" },
-  red: { pill: "bg-rose-500/15 text-rose-300 ring-rose-500/40", dot: "bg-rose-500", labelEn: "Not Recommended", labelZh: "建议规避", text: "text-rose-400" },
+  green: { pill: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/40", dot: "bg-emerald-400", labelEn: "Favorable Setup", labelZh: "优选结构", text: "text-emerald-400" },
+  yellow: { pill: "bg-amber-400/15 text-amber-300 ring-amber-400/40", dot: "bg-amber-400", labelEn: "Mixed Setup", labelZh: "信号中性", text: "text-amber-300" },
+  red: { pill: "bg-rose-500/15 text-rose-300 ring-rose-500/40", dot: "bg-rose-500", labelEn: "High Risk", labelZh: "高风险", text: "text-rose-400" },
 };
+
+type MarketSession = "live" | "pre" | "after" | "closed";
+
+function getMarketSession(): MarketSession {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York",
+      weekday: "short",
+      hour: "numeric",
+      minute: "numeric",
+      hour12: false,
+    }).formatToParts(new Date());
+    const wd = parts.find((p) => p.type === "weekday")?.value ?? "";
+    const hr = Number(parts.find((p) => p.type === "hour")?.value ?? 0);
+    const min = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
+    if (wd === "Sat" || wd === "Sun") return "closed";
+    const mins = hr * 60 + min;
+    if (mins >= 570 && mins < 960) return "live"; // 09:30 - 16:00 ET
+    if (mins >= 240 && mins < 570) return "pre"; // 04:00 - 09:30 ET
+    if (mins >= 960 && mins < 1200) return "after"; // 16:00 - 20:00 ET
+    return "closed";
+  } catch {
+    return "closed";
+  }
+}
 
 function ScorePill({ stock, locale, big = false, compact = false }: { stock: Stock; locale: Locale; big?: boolean; compact?: boolean }) {
   const s = BAND_STYLE[stock.band];
@@ -48,18 +73,22 @@ function ScorePill({ stock, locale, big = false, compact = false }: { stock: Sto
         <span className={`mb-1.5 block font-bold ${s.text}`}>
           {label} · {stock.score.toFixed(1)}/10
         </span>
-        {stock.breakdown.map((b) => (
-          <span key={b.key} className="mb-1.5 block">
-            <span className="flex justify-between font-semibold text-zinc-200">
-              <span>{b.label}</span>
-              <span className={`font-mono ${b.points < 0 ? "text-rose-400" : ""}`}>
-                {b.points > 0 ? "+" : ""}
-                {b.points}/{b.max}
+        {stock.breakdown.map((b) => {
+          const isNeg = b.points < 0;
+          return (
+            <span key={b.key} className={`mb-1.5 block ${isNeg ? "border-l-2 border-rose-500/60 pl-2" : ""}`}>
+              <span className={`flex justify-between font-semibold ${isNeg ? "text-rose-300" : "text-zinc-200"}`}>
+                <span>{b.label}</span>
+                <span className={`font-mono ${isNeg ? "text-rose-400" : ""}`}>
+                  {b.points > 0 ? "+" : ""}
+                  {b.points.toFixed(1)}
+                  {b.max > 0 ? `/${b.max}` : ""}
+                </span>
               </span>
+              <span className="block text-zinc-400">{b.note}</span>
             </span>
-            <span className="block text-zinc-400">{b.note}</span>
-          </span>
-        ))}
+          );
+        })}
       </span>
     </span>
   );
@@ -258,7 +287,14 @@ export function MondayBullApp({ data }: { data: MarketData }) {
   const [live, setLive] = useState<Record<string, LiveQuote>>({});
   const [liveAsOf, setLiveAsOf] = useState<number | null>(null);
   const [liveState, setLiveState] = useState<"loading" | "live" | "snapshot">("loading");
+  const [session, setSession] = useState<MarketSession>("closed");
   const [scoreHistory, setScoreHistory] = useState<Record<string, ScoreHistoryPoint[]>>({});
+
+  useEffect(() => {
+    queueMicrotask(() => setSession(getMarketSession()));
+    const id = setInterval(() => setSession(getMarketSession()), 60000);
+    return () => clearInterval(id);
+  }, []);
 
   // Default-select highest-scoring Hot Pick on desktop (>= 1280px) and load saved watchlist
   useEffect(() => {
@@ -486,16 +522,32 @@ export function MondayBullApp({ data }: { data: MarketData }) {
           </div>
           <div className="flex items-center gap-3 text-zinc-500">
             <span className="flex items-center gap-1.5">
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  liveState === "live" ? "animate-pulse bg-emerald-400" : liveState === "loading" ? "bg-amber-400" : "bg-zinc-500"
-                }`}
-              />
-              {liveState === "live"
-                ? `${copy.liveQuotes}${liveAsOf ? ` · ${new Date(liveAsOf).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET` : ""}`
-                : liveState === "loading"
-                ? copy.fetchingLive
-                : copy.snapshotBanner}
+              {(() => {
+                const dotClass =
+                  liveState === "loading"
+                    ? "bg-amber-400"
+                    : session === "live" && liveState === "live"
+                    ? "animate-pulse bg-emerald-400"
+                    : session === "pre" || session === "after"
+                    ? "bg-amber-400"
+                    : "bg-zinc-500";
+                const textLabel =
+                  liveState === "loading"
+                    ? copy.fetchingLive
+                    : session === "live" && liveState === "live"
+                    ? `${copy.sessionLive}${liveAsOf ? ` · ${new Date(liveAsOf).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET` : ""}`
+                    : session === "pre"
+                    ? copy.sessionPre
+                    : session === "after"
+                    ? copy.sessionAfter
+                    : copy.sessionClosed;
+                return (
+                  <>
+                    <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
+                    <span>{textLabel}</span>
+                  </>
+                );
+              })()}
             </span>
             <span>{copy.snapshotLabel}: {data.generatedAtEt}</span>
           </div>
@@ -590,6 +642,7 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                         : hp.deltaScore < 0
                         ? "text-rose-400"
                         : "text-zinc-500";
+                    const isHighEdge = hp.score >= 8.0;
                     return (
                       <div
                         key={hp.ticker}
@@ -619,11 +672,19 @@ export function MondayBullApp({ data }: { data: MarketData }) {
                                 onToggle={toggleWatchlist}
                               />
                               <span className="font-mono text-lg font-extrabold text-white">{s.ticker}</span>
-                              <span className="rounded bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
-                                {reasonText}
+                              <span
+                                className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                                  isHighEdge
+                                    ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
+                                    : "bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/30"
+                                }`}
+                              >
+                                {isHighEdge ? copy.radarHighEdge : copy.radarVolAlert}
                               </span>
                             </div>
-                            <div className="mt-1 truncate text-xs text-zinc-400">{s.name}</div>
+                            <div className="mt-1 truncate text-xs text-zinc-400">
+                              {s.name} · <span className="text-zinc-500">{reasonText}</span>
+                            </div>
                           </div>
                           <div className="shrink-0 text-right font-mono">
                             <div className="text-base font-bold text-zinc-100">${v.price.toFixed(2)}</div>
@@ -651,78 +712,85 @@ export function MondayBullApp({ data }: { data: MarketData }) {
               </section>
             )}
 
-            {/* MY WATCHLIST */}
+            {/* MY WATCHLIST (collapsed slim bar when empty) */}
             <section id="watchlist" aria-labelledby="sec-watchlist" className="scroll-mt-20">
-              <div className="mb-2.5 flex items-baseline justify-between gap-2">
-                <div>
-                  <h2 id="sec-watchlist" className="text-base font-bold text-white">
-                    ★ {copy.watchlistTitle}
-                  </h2>
-                  <p className="text-xs text-zinc-500">{copy.watchlistSub}</p>
-                </div>
-                <span className="font-mono text-xs text-zinc-500">
-                  {watchlistStocks.length} {copy.tickersSuffix}
-                </span>
-              </div>
-
               {watchlistStocks.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950/60 px-4 py-4 text-xs text-zinc-500">
-                  {copy.watchlistEmpty}
+                <div className="flex items-center justify-between rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-3.5 py-2 text-xs text-zinc-500">
+                  <div className="flex items-center gap-2">
+                    <span id="sec-watchlist" className="font-semibold text-zinc-300">
+                      ★ {copy.watchlistTitle} (0)
+                    </span>
+                    <span className="hidden sm:inline">— {copy.watchlistEmpty}</span>
+                  </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                  {watchlistStocks.map((s) => {
-                    const v = view(s);
-                    const isSel = selected === s.ticker;
-                    const deltaStr = `${s.deltaScore > 0 ? "+" : ""}${s.deltaScore.toFixed(1)}`;
-                    const deltaColor =
-                      s.deltaScore > 0
-                        ? "text-emerald-400"
-                        : s.deltaScore < 0
-                        ? "text-rose-400"
-                        : "text-zinc-500";
-                    return (
-                      <div
-                        key={s.ticker}
-                        onClick={() => selectTicker(s.ticker, "watchlist")}
-                        role="button"
-                        tabIndex={0}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            selectTicker(s.ticker, "watchlist");
-                          }
-                        }}
-                        className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition-colors ${
-                          isSel ? "border-amber-400 bg-zinc-800/90" : "border-zinc-800 bg-zinc-950 hover:bg-zinc-900"
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <StarToggle
-                            ticker={s.ticker}
-                            active
-                            locale={locale}
-                            onToggle={toggleWatchlist}
-                          />
-                          <div className="min-w-0">
-                            <div className="font-mono text-sm font-bold text-white">{s.ticker}</div>
-                            <div className="truncate text-[11px] text-zinc-500">{sectorLabel(s.sectorSlug, s.sector, locale)}</div>
+                <>
+                  <div className="mb-2.5 flex items-baseline justify-between gap-2">
+                    <div>
+                      <h2 id="sec-watchlist" className="text-base font-bold text-white">
+                        ★ {copy.watchlistTitle}
+                      </h2>
+                      <p className="text-xs text-zinc-500">{copy.watchlistSub}</p>
+                    </div>
+                    <span className="font-mono text-xs text-zinc-500">
+                      {watchlistStocks.length} {copy.tickersSuffix}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {watchlistStocks.map((s) => {
+                      const v = view(s);
+                      const isSel = selected === s.ticker;
+                      const deltaStr = `${s.deltaScore > 0 ? "+" : ""}${s.deltaScore.toFixed(1)}`;
+                      const deltaColor =
+                        s.deltaScore > 0
+                          ? "text-emerald-400"
+                          : s.deltaScore < 0
+                          ? "text-rose-400"
+                          : "text-zinc-500";
+                      return (
+                        <div
+                          key={s.ticker}
+                          onClick={() => selectTicker(s.ticker, "watchlist")}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              selectTicker(s.ticker, "watchlist");
+                            }
+                          }}
+                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition-colors ${
+                            isSel ? "border-amber-400 bg-zinc-800/90" : "border-zinc-800 bg-zinc-950 hover:bg-zinc-900"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <StarToggle
+                              ticker={s.ticker}
+                              active
+                              locale={locale}
+                              onToggle={toggleWatchlist}
+                            />
+                            <div className="min-w-0">
+                              <div className="font-mono text-sm font-bold text-white">{s.ticker}</div>
+                              <div className="truncate text-[11px] text-zinc-500">{sectorLabel(s.sectorSlug, s.sector, locale)}</div>
+                            </div>
+                          </div>
+                          <div className="text-right font-mono">
+                            <div className="text-xs font-semibold text-zinc-100">${v.price.toFixed(2)}</div>
+                            <div className={`text-[11px] ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                              {fmtPct(v.changePct)}
+                            </div>
+                          </div>
+                          <div className="text-right font-mono">
+                            <ScorePill stock={s} locale={locale} compact />
+                            <div className={`mt-0.5 text-[10px] font-bold ${deltaColor}`}>Δ {deltaStr}</div>
                           </div>
                         </div>
-                        <div className="text-right font-mono">
-                          <div className="text-xs font-semibold text-zinc-100">${v.price.toFixed(2)}</div>
-                          <div className={`text-[11px] ${v.changePct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                            {fmtPct(v.changePct)}
-                          </div>
-                        </div>
-                        <div className="text-right font-mono">
-                          <ScorePill stock={s} locale={locale} compact />
-                          <div className={`mt-0.5 text-[10px] font-bold ${deltaColor}`}>Δ {deltaStr}</div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                </>
               )}
             </section>
 
@@ -1105,6 +1173,8 @@ export function MondayBullApp({ data }: { data: MarketData }) {
               stock={sel}
               quote={live[sel.ticker]}
               liveAsOf={liveAsOf}
+              session={session}
+              snapshotEt={data.generatedAtEt}
               historyPoints={scoreHistory[sel.ticker] ?? []}
               isWatchlisted={watchlistSet.has(sel.ticker)}
               onToggleWatchlist={toggleWatchlist}
@@ -1127,6 +1197,8 @@ function DetailPanel({
   stock: s,
   quote,
   liveAsOf,
+  session,
+  snapshotEt,
   historyPoints,
   isWatchlisted,
   onToggleWatchlist,
@@ -1136,6 +1208,8 @@ function DetailPanel({
   stock: Stock;
   quote?: LiveQuote;
   liveAsOf: number | null;
+  session: MarketSession;
+  snapshotEt: string;
   historyPoints: ScoreHistoryPoint[];
   isWatchlisted: boolean;
   onToggleWatchlist: (ticker: string) => void;
@@ -1195,14 +1269,26 @@ function DetailPanel({
           <span className="text-3xl font-extrabold text-white">${price.toFixed(2)}</span>{" "}
           <span className={`text-sm font-bold ${chg >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{fmtPct(chg)}</span>
           <div className="text-[10px] text-zinc-500">
-            {quote ? (
+            {session === "live" && quote ? (
               <span className="inline-flex items-center gap-1 text-emerald-400/90">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                {copy.liveBadge}
+                {copy.sessionLive}
                 {liveAsOf ? ` · ${new Date(liveAsOf).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET` : ""}
               </span>
             ) : (
-              copy.snapshotFallback
+              <span
+                className={`inline-flex items-center gap-1 ${
+                  session === "pre" || session === "after" ? "text-amber-300/90" : "text-zinc-400"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    session === "pre" || session === "after" ? "bg-amber-400" : "bg-zinc-500"
+                  }`}
+                />
+                {session === "pre" ? copy.sessionPre : session === "after" ? copy.sessionAfter : copy.sessionClosed}
+                {` · ${snapshotEt}`}
+              </span>
             )}
           </div>
         </div>
@@ -1217,7 +1303,12 @@ function DetailPanel({
       <section className="mt-3 rounded-xl border border-zinc-800 bg-zinc-900/50 p-3">
         <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-zinc-400">{copy.ivVsHvTitle}</h3>
         {[
-          { label: copy.ivAtm, v: s.iv, color: "bg-amber-400", suffix: s.ivSource === "proxy" ? " est." : s.ivDte ? ` · ${s.ivDte}DTE` : "" },
+          {
+            label: copy.ivAtm,
+            v: s.iv,
+            color: "bg-amber-400",
+            suffix: `${s.ivSource === "proxy" ? " est." : s.ivDte ? ` · ${s.ivDte}DTE` : ""} · IVP ${s.ivp ?? 50}%`,
+          },
           { label: copy.hv30, v: s.hv, color: "bg-sky-400", suffix: "" },
         ].map((r) => (
           <div key={r.label} className="mb-1.5 flex items-center gap-2 text-xs">
@@ -1225,8 +1316,8 @@ function DetailPanel({
             <div className="h-3 flex-1 rounded bg-zinc-800">
               <div className={`h-full rounded ${r.color}`} style={{ width: `${Math.min(100, (r.v / maxV) * 100)}%` }} />
             </div>
-            <span className="w-24 text-right font-mono text-zinc-200">
-              {r.v.toFixed(1)}%<span className="text-[10px] text-zinc-500">{r.suffix}</span>
+            <span className="w-32 text-right font-mono text-zinc-200">
+              {r.v.toFixed(1)}%<span className="text-[10px] text-zinc-400">{r.suffix}</span>
             </span>
           </div>
         ))}
@@ -1243,18 +1334,22 @@ function DetailPanel({
         <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-zinc-400">
           {copy.whyScorePrefix} {s.score.toFixed(1)}/10?
         </h3>
-        {s.breakdown.map((b) => (
-          <div key={b.key} className="mb-2 last:mb-0">
-            <div className="flex justify-between text-xs font-semibold text-zinc-200">
-              <span>{b.label}</span>
-              <span className={`font-mono ${b.points < 0 ? "text-rose-400" : "text-zinc-300"}`}>
-                {b.points > 0 ? "+" : ""}
-                {b.points} / {b.max}
-              </span>
+        {s.breakdown.map((b) => {
+          const isNeg = b.points < 0;
+          return (
+            <div key={b.key} className={`mb-2 last:mb-0 ${isNeg ? "border-l-2 border-rose-500/60 pl-2" : ""}`}>
+              <div className={`flex justify-between text-xs font-semibold ${isNeg ? "text-rose-300" : "text-zinc-200"}`}>
+                <span>{b.label}</span>
+                <span className={`font-mono ${isNeg ? "text-rose-400" : "text-zinc-300"}`}>
+                  {b.points > 0 ? "+" : ""}
+                  {b.points.toFixed(1)}
+                  {b.max > 0 ? ` / ${b.max}` : ""}
+                </span>
+              </div>
+              <div className="text-[11px] text-zinc-500">{b.note}</div>
             </div>
-            <div className="text-[11px] text-zinc-500">{b.note}</div>
-          </div>
-        ))}
+          );
+        })}
       </section>
 
       <section className="mt-3 grid grid-cols-3 gap-2 text-center font-mono text-xs">
@@ -1272,6 +1367,9 @@ function DetailPanel({
       <div className="mt-2">
         <div className="flex justify-between font-mono text-[10px] text-zinc-500">
           <span>52w ${s.low52.toFixed(0)}</span>
+          <span className={rangePos >= 85 ? "font-semibold text-amber-300" : "text-zinc-400"}>
+            {Math.round(rangePos)}% of 52w
+          </span>
           <span>${s.high52.toFixed(0)}</span>
         </div>
         <div className="relative h-1.5 rounded-full bg-zinc-800">

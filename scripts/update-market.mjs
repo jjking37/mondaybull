@@ -102,6 +102,24 @@ function hv30(closes) {
   return Math.sqrt(variance) * Math.sqrt(252) * 100;
 }
 
+/** Compute 1-year IVP (0..100): percentage of rolling 30d HV observations below current IV (or HV30). */
+function computeIvp(closes, currentIv) {
+  if (closes.length < 35) return 50;
+  const rets = [];
+  for (let i = 1; i < closes.length; i++) if (closes[i] > 0 && closes[i - 1] > 0) rets.push(Math.log(closes[i] / closes[i - 1]));
+  const hvs = [];
+  for (let i = 30; i <= rets.length; i++) {
+    const w = rets.slice(i - 30, i);
+    const mean = w.reduce((a, b) => a + b, 0) / w.length;
+    const variance = w.reduce((a, b) => a + (b - mean) ** 2, 0) / (w.length - 1);
+    hvs.push(Math.sqrt(variance) * Math.sqrt(252) * 100);
+  }
+  if (!hvs.length) return 50;
+  const ref = currentIv ?? hvs[hvs.length - 1];
+  const below = hvs.filter((x) => x <= ref).length;
+  return Math.round((below / hvs.length) * 100);
+}
+
 function rsi14(closes) {
   if (closes.length < 16) return null;
   let gain = 0, loss = 0;
@@ -354,6 +372,16 @@ async function main() {
   }
   console.log(`Universe after dedupe: ${universe.size}`);
 
+  const bench = {};
+  for (const [k, sym] of [["SPY", "SPY"], ["QQQ", "QQQ"], ["VIX", "^VIX"]]) {
+    try {
+      const c = await chart(sym, "1d", "5m");
+      const price = c.meta.regularMarketPrice, prev = c.meta.chartPreviousClose;
+      bench[k] = { price: round(price), changePct: round(((price - prev) / prev) * 100) };
+    } catch {}
+  }
+  const vixChangePct = bench.VIX?.changePct ?? 0;
+
   // 3) Per-ticker metrics
   const stocks = [];
   for (const u of universe.values()) {
@@ -373,21 +401,37 @@ async function main() {
       const em = await earningsMove(u.ticker, daily, todayStr);
       const ivSource = opt ? "options" : "proxy";
       const iv = opt ? opt.iv : hv * 1.1;
+      const ivp = computeIvp(closes, iv);
       const daysToEarnings = (() => {
         const d = daysFromToday(u.earningsDate, todayStr);
         return d !== null && d >= 0 ? d : null;
       })();
+      const changePct = prev ? ((price - prev) / prev) * 100 : 0;
+      const high52 = daily.meta.fiftyTwoWeekHigh ?? Math.max(...closes);
+      const low52 = daily.meta.fiftyTwoWeekLow ?? Math.min(...closes);
       const tech = {
         price, sma50: sma(closes, 50), sma200: sma(closes, 200), rsi: rsi14(closes),
       };
-      const score = scoreStock({ iv, hv, daysToEarnings, ivSource, marketCap: u.marketCap, ...tech });
+      const score = scoreStock({
+        iv,
+        hv,
+        ivp,
+        daysToEarnings,
+        prevClose: prev,
+        changePct,
+        high52,
+        low52,
+        ivSource,
+        vixChangePct,
+        ...tech,
+      });
       stocks.push({
         ticker: u.ticker, name: u.name, sector: u.sector, sectorSlug: u.sectorSlug, sectorRank: u.sectorRank,
         marketCap: u.marketCap,
-        price: round(price), prevClose: round(prev), changePct: round(((price - prev) / prev) * 100),
+        price: round(price), prevClose: round(prev), changePct: round(changePct),
         prevDayClose: round(prevDayClose), prevDayChangePct: round(prevDayChangePct),
-        high52: round(daily.meta.fiftyTwoWeekHigh ?? Math.max(...closes)), low52: round(daily.meta.fiftyTwoWeekLow ?? Math.min(...closes)),
-        hv: round(hv, 1), iv: round(iv, 1), ivSource, ivDte: opt?.dte ?? null,
+        high52: round(high52), low52: round(low52),
+        hv: round(hv, 1), iv: round(iv, 1), ivp, ivSource, ivDte: opt?.dte ?? null,
         ivHvRatio: round(iv / hv, 2), ivHvSpread: round(iv - hv, 1),
         rsi: round(tech.rsi, 1), sma50: round(tech.sma50), sma200: round(tech.sma200),
         earningsDate: u.earningsDate && daysToEarnings !== null ? u.earningsDate : null,
@@ -407,15 +451,6 @@ async function main() {
   if (stocks.length < 20) {
     console.error(`Only ${stocks.length} tickers fetched; refusing to overwrite market.json`);
     process.exit(1);
-  }
-
-  const bench = {};
-  for (const [k, sym] of [["SPY", "SPY"], ["QQQ", "QQQ"], ["VIX", "^VIX"]]) {
-    try {
-      const c = await chart(sym, "1d", "5m");
-      const price = c.meta.regularMarketPrice, prev = c.meta.chartPreviousClose;
-      bench[k] = { price: round(price), changePct: round(((price - prev) / prev) * 100) };
-    } catch {}
   }
 
   stocks.sort((a, b) => b.score - a.score || a.ticker.localeCompare(b.ticker));

@@ -24,6 +24,7 @@ export interface Stock {
   low52: number;
   hv: number;
   iv: number;
+  ivp: number; // 0..100 1-year HV30 percentile (IVP proxy)
   ivSource: "options" | "proxy";
   ivDte: number | null;
   ivHvRatio: number;

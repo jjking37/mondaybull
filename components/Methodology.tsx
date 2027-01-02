@@ -28,17 +28,17 @@ export function Methodology() {
             <tbody className="divide-y divide-zinc-900 text-zinc-300">
               <tr>
                 <td className="px-3 py-2 font-semibold">{copy.factorVol}</td>
-                <td className="px-3 py-2 font-mono">0 – 4</td>
+                <td className="px-3 py-2 font-mono">0.0 – 4.0</td>
                 <td className="px-3 py-2">{copy.ruleVol}</td>
               </tr>
               <tr>
                 <td className="px-3 py-2 font-semibold">{copy.factorEarn}</td>
-                <td className="px-3 py-2 font-mono">−3 / +3</td>
+                <td className="px-3 py-2 font-mono">0.0 – 3.0</td>
                 <td className="px-3 py-2">{copy.ruleEarn}</td>
               </tr>
               <tr>
                 <td className="px-3 py-2 font-semibold">{copy.factorTrend}</td>
-                <td className="px-3 py-2 font-mono">0 – 3</td>
+                <td className="px-3 py-2 font-mono">0.0 – 3.0</td>
                 <td className="px-3 py-2">{copy.ruleTrend}</td>
               </tr>
             </tbody>
